@@ -8,11 +8,11 @@
     "node": ">=24.11 <25"
   },
   "scripts": {
-    "start": "node src/server/index.mjs",
-    "check": "npm run check:syntax && node scripts/check-source.mjs",
-    "check:syntax": "node --check src/server/index.mjs && node --check src/server/app.mjs && node --check src/server/security.mjs && node --check src/server/database/postgres.mjs && node --check src/server/database/schema.mjs && node --check public/manager/app.js && node --check tests/unit/security.test.mjs && node --check tests/integration/app.test.mjs",
-    "test": "node --test --test-isolation=none tests/unit/*.test.mjs",
-    "test:integration": "node --test --test-isolation=none tests/integration/*.test.mjs",
+    "start": "node Приложение/src/server/index.mjs",
+    "check": "npm run check:syntax && node Приложение/scripts/check-source.mjs",
+    "check:syntax": "node --check Приложение/src/server/index.mjs && node --check Приложение/src/server/app.mjs && node --check Приложение/src/server/access/security.mjs && node --check Приложение/src/server/database/postgres.mjs && node --check Приложение/src/server/database/schema.mjs && node --check Приложение/public/manager/app.js && node --check Приложение/tests/unit/security.test.mjs && node --check Приложение/tests/integration/app.test.mjs",
+    "test": "node --test --test-isolation=none Приложение/tests/unit/*.test.mjs",
+    "test:integration": "node --test --test-isolation=none Приложение/tests/integration/*.test.mjs",
     "verify": "npm run check && npm test"
   },
   "dependencies": {

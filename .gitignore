@@ -58,3 +58,21 @@ phone-demo/
 coverage/
 .DS_Store
 Thumbs.db
+
+# Внутренние материалы MAXIMUM
+/Материалы проекта/
+/Приложение/Локально/
+/Приложение/docs/*
+!/Приложение/docs/guide/
+/Приложение/docs/guide/*
+!/Приложение/docs/guide/objects-and-reports.md
+!/Приложение/docs/guide/team-and-stock.md
+!/Приложение/docs/guide/development.md
+/Приложение/ops/Caddyfile.numeric
+/Приложение/ops/check-test-vps.ps1
+/Приложение/ops/connect-test-vps.ps1
+/Приложение/ops/check-test-vps.sh
+/Приложение/ops/harden-ssh.sh
+# Локальные пути совместимости с уже запущенным кабинетом
+/public/
+/src/
