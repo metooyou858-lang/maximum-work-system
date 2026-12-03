@@ -10,7 +10,7 @@ node_url="https://nodejs.org/dist/v${node_version}/${node_archive}"
 node_checksums_url="https://nodejs.org/dist/v${node_version}/SHASUMS256.txt"
 
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates caddy curl sqlite3 unattended-upgrades
+apt-get install -y --no-install-recommends ca-certificates caddy curl postgresql-client unattended-upgrades
 
 install -d -m 755 /opt/maximum-downloads
 curl --fail --show-error --silent --location "$node_url" -o "/opt/maximum-downloads/${node_archive}"

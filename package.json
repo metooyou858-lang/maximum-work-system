@@ -1,12 +1,30 @@
 {
-  "name": "maximum-scenario-demo",
-  "version": "0.1.0",
+  "name": "maximum-work-management",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Тестовый сценарий: прибытие сотрудника и персональный отчёт",
-  "engines": { "node": ">=24" },
+  "description": "Операционная система учёта работ MAXIMUM",
+  "engines": {
+    "node": ">=24.11 <25"
+  },
   "scripts": {
-    "start": "node server.mjs",
-    "test": "node --test --test-isolation=none tests/server.test.mjs tests/work-server.test.mjs"
+    "start": "node src/server/index.mjs",
+    "check": "npm run check:syntax && node scripts/check-source.mjs",
+    "check:syntax": "node --check src/server/index.mjs && node --check src/server/app.mjs && node --check src/server/security.mjs && node --check src/server/database/postgres.mjs && node --check src/server/database/schema.mjs && node --check public/manager/app.js && node --check tests/unit/security.test.mjs && node --check tests/integration/app.test.mjs",
+    "test": "node --test --test-isolation=none tests/unit/*.test.mjs",
+    "test:integration": "node --test --test-isolation=none tests/integration/*.test.mjs",
+    "verify": "npm run check && npm test"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.1.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/rus": "1.0.0",
+    "nodemailer": "^10.0.14",
+    "pdfjs-dist": "6.5.438",
+    "pg": "^8.16.3",
+    "sharp": "0.35.5",
+    "tesseract.js": "7.0.0",
+    "word-extractor": "1.0.4",
+    "yauzl": "3.4.0"
   }
 }
