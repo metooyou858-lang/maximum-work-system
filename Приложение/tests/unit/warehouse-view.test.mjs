@@ -401,8 +401,18 @@ test('история в карточке запрашивает движения
   });
   assert.deepEqual(calls,[['/api/manager/warehouse/items/7/movements',undefined,'GET']]);
   assert.match(root.innerHTML,/База[\s\S]+Иван С\.[\s\S]+Буровая/);
-  await loadMaterialHistory(root,'7',async () => { throw Error('Нет связи'); });
-  assert.match(root.innerHTML,/Нет связи[\s\S]+Повторить/);
+  const nodes = [];
+  root.ownerDocument = {
+    createElement: tag => ({ tag, dataset: {}, setAttribute(name, value) { this[name] = value; } }),
+  };
+  root.replaceChildren = node => nodes.splice(0, nodes.length, node);
+  root.append = node => nodes.push(node);
+  await loadMaterialHistory(root, '7', async () => { throw Error('Нет связи с «Участок <2>»'); });
+  assert.equal(nodes[0].role, 'alert');
+  assert.equal(nodes[0].textContent, 'Нет связи с «Участок <2>»');
+  assert.equal(nodes[1].tag, 'button');
+  assert.equal(nodes[1].dataset.retryHistory, '');
+  assert.match(nodes[1].textContent, /Повторить/);
 });
 
 test('история оборудования показывает автора и причину установленного места',async () => {

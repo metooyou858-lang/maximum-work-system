@@ -1,4 +1,4 @@
-const esc = value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+import { escapeHtml as esc } from '../shared/html.js';
 const when = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Vladivostok'});
 function revisionHistory(revision) {
   const rows = revision?.history || [];

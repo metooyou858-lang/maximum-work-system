@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { objectViewHistory } from '../../public/manager/objects/object-history.js';
 import { objectDetails, objectEditor, objectContactEditorRow, objectDocumentRequirementEditorRow, documentChangeLabel } from '../../public/manager/objects/object-editor.js';
 import { permissionKeys } from '../../public/manager/shared/access-policy.js';
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -873,21 +872,20 @@ test('снимок разрешения отличает прежнее реше
 });
 
 test('существующая история показывает выдачу и снятие с автором, не раскрывая решение без договорного доступа', () => {
-  const source = readFileSync(new URL('../../public/manager/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf('function objectViewHistory(item) {');
-  const end = source.indexOf('async function changeObjectStage', start);
-  assert.ok(start > 0 && end > start);
-  const context = permissions => runInNewContext(`${source.slice(start, end)}; objectViewHistory`, { can: key => permissions.includes(key), escapeHtml: escape });
+  const context = permissions => item => objectViewHistory(item, key => permissions.includes(key));
   const item = { history: [
     { event: 'update_objects', actor: '<Участник>', created_at: '2026-11-17T00:00:00Z', work_without_contract: { before: false, after: true } },
     { event: 'update_objects', actor: 'Другой участник', created_at: '2026-11-17T01:00:00Z', work_without_contract: { before: true, after: false } },
+    { event: 'object_document_changed', actor: 'Автор', created_at: '2026-11-18T00:00:00Z',
+      document_change: { title: '<Акт>', before: {status:'pending'}, after:null } },
   ] };
   const html = context(['view_object_history', 'view_object_contract'])(item);
   assert.match(html, /Разрешена работа без договора/); assert.match(html, /Разрешение на работу без договора снято/);
   assert.match(html, /&lt;Участник&gt;/); assert.doesNotMatch(html, /<Участник>/);
   assert.match(html, /2026/);
+  assert.match(html, /Документ убран из комплекта · &lt;Акт&gt;/);
   const denied = context(['view_object_history'])(item);
-  assert.doesNotMatch(denied, /без договора/); assert.match(denied, /Сведения дополнены/);
+  assert.doesNotMatch(denied, /без договора|Акт/); assert.match(denied, /Сведения дополнены/);
   assert.equal(context([])(item), '');
 });
 

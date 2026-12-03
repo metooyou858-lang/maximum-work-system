@@ -1,4 +1,4 @@
-const escape = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+import { escapeHtml as escape } from '../shared/html.js';
 const textInput = (name,value,attributes) => `<input name="${name}" value="${escape(value)}" ${attributes}>`;
 const field = (label,input,wide = false) => `<div class="control${wide ? ' report-control-wide' : ''}"><label>${label}</label>${input}</div>`;
 const measure = (name,value,max = 100000) => textInput(name,value,`type="number" inputmode="numeric" min="1" max="${max}" step="1" required`);

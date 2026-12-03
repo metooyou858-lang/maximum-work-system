@@ -17,6 +17,11 @@ test('выданная машина остаётся за сотрудником
   assert.equal((await transfer({place_id:employeePlace.id})).status,200);
   const kit = async member => (await request('/api/employee/stock',undefined,member.token)).data;
   assert.equal((await kit(sender)).equipment[0].id, unit.data.id);
+  const revision = async member => (await kit(member)).equipment[0].custody_revision;
+  const issued = await revision(sender);
+  assert.match(issued, /^\d+:\d+$/);
+  await app.db.prepare('UPDATE work_equipment SET name=?, updated_at=? WHERE id=?').run('Учебная машина', new Date().toISOString(), unit.data.id);
+  assert.equal(await revision(sender), issued);
   const offer = () => request('/api/employee/equipment/'+unit.data.id+'/transfer',{recipient_employee_id:receiver.employeeId},sender.token);
   assert.equal((await offer()).status,200);
   let handoff = (await kit(receiver)).incoming[0];
@@ -25,6 +30,9 @@ test('выданная машина остаётся за сотрудником
   assert.equal((await decide(outsider,{decision:'accepted'})).status,403);
   assert.equal((await decide(receiver,{decision:'refused',note:'Требуется очистка'})).status,200);
   assert.equal((await kit(sender)).equipment.length,1);
+  const refused = await revision(sender);
+  assert.equal(refused.split(':')[0], issued.split(':')[0]);
+  assert.notEqual(refused.split(':')[1], issued.split(':')[1]);
   assert.equal((await offer()).status,200);
   handoff=(await kit(receiver)).incoming[0];
   const accepted=await Promise.all([decide(receiver,{decision:'accepted',note:'Принял'}),decide(receiver,{decision:'accepted',note:'Принял'})]);
@@ -32,6 +40,10 @@ test('выданная машина остаётся за сотрудником
   assert.equal((await kit(receiver)).equipment[0].id,unit.data.id);
   assert.deepEqual((await kit(sender)).equipment,[]);
   assert.equal((await app.db.prepare("SELECT count(*)::int AS n FROM equipment_handoffs WHERE status='accepted'").get()).n,1);
+  const back = await request('/api/employee/equipment/'+unit.data.id+'/transfer',{recipient_employee_id:sender.employeeId},receiver.token);
+  assert.equal(back.status,200);
+  assert.equal((await request('/api/employee/equipment-transfers/'+back.data.id,{decision:'accepted'},sender.token)).status,200);
+  assert.notEqual(await revision(sender), refused);
 }));
 
 async function issuedEquipment({request,actor,owner}) {
@@ -57,10 +69,14 @@ test('перевозчик отмечает выезд и прибытие за 
   const {sender,observer,desk,places,make,unit,kit,transfer}=await issuedEquipment(ctx);
   const start={action:'depart',destination:'service',courier_employee_id:observer.employeeId,command_id:randomUUID()};
   const finish={action:'arrive',destination:'service',command_id:randomUUID()};
+  const issued=(await kit(sender)).equipment[0].custody_revision.split(':');
   assert.equal((await transfer(observer,start)).status,403);
   const departure=await transfer(sender,start);
   assert.equal(departure.status,200);
   const transit=(await kit(sender)).equipment[0];
+  const inTransit=transit.custody_revision.split(':');
+  assert.notEqual(inTransit[0], issued[0]);
+  assert.equal(inTransit[1], issued[1]);
   assert.equal(transit.holder_employee_id,sender.employeeId);
   assert.equal(transit.transport_destination_kind,'service');
   assert.equal((await transfer(sender,{...finish,destination:'base'})).status,409);

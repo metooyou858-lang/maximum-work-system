@@ -1,3 +1,4 @@
+import { escapeHtml } from '../shared/html.js';
 import { maskContactPhone } from '../shared/phone.js';
 import { canSubmitObjectDocuments } from '../shared/access-policy.js';
 import { bindDocumentSubmissions, signedFileControl, submissionControl } from '../shared/document-submission.js';
@@ -22,8 +23,6 @@ const paths = {
   logout: 'M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5 M9 12h12 M16 7l5 5-5 5',
   camera: 'M3 8h4l1.8-3h6.4L17 8h4v11H3z M15.5 13.4a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
 };
-const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => htmlEntities[char]);
 const validId = id => /^[1-9]\d*$/.test(String(id));
 const icon = name => `<svg class="ec-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${paths[name]}"/></svg>`;
 

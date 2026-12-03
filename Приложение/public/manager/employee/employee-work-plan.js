@@ -1,4 +1,4 @@
-const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+import { escapeHtml as esc } from '../shared/html.js';
 const formatDate = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 const dateLabel = iso => iso ? formatDate.format(new Date(iso.slice(0,10)+'T12:00:00Z')) : '';
 const quantity = n => Number(n).toLocaleString('ru-RU',{maximumFractionDigits:3});

@@ -9,8 +9,8 @@
   },
   "scripts": {
     "start": "node Приложение/src/server/index.mjs",
-    "check": "npm run check:syntax && node Приложение/scripts/check-source.mjs",
-    "check:syntax": "node --check Приложение/src/server/index.mjs && node --check Приложение/src/server/app.mjs && node --check Приложение/src/server/access/security.mjs && node --check Приложение/src/server/database/postgres.mjs && node --check Приложение/src/server/database/schema.mjs && node --check Приложение/public/manager/app.js && node --check Приложение/tests/unit/security.test.mjs && node --check Приложение/tests/integration/app.test.mjs",
+    "check": "node Приложение/scripts/check-source.mjs",
+    "check:syntax": "node Приложение/scripts/check-source.mjs --syntax-only",
     "test": "node --test --test-isolation=none Приложение/tests/unit/*.test.mjs",
     "test:integration": "node --test --test-isolation=none Приложение/tests/integration/*.test.mjs",
     "verify": "npm run check && npm test"

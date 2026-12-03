@@ -1,9 +1,9 @@
+import { escapeHtml as escapeValue } from '../shared/html.js';
 import { employeeReportHref } from './employee-cabinet.js';
 import { fullDowntime, problemList } from './employee-visit-events.js';
 import { measurementFields, measurementFiles } from '../reports/report-measurements.js';
 
 const positions = new Map([['floor', 'пол'], ['wall', 'стена'], ['ceiling', 'потолок']]);
-const escapeText = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const dateTime = new Intl.DateTimeFormat('ru-RU', {
   day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Vladivostok',
 });
@@ -29,8 +29,8 @@ function lineMeasurements(row) {
 
 function lineHeading(name, row, index) {
   return `<summary class="employee-line-heading"><strong data-line-index>Работа ${index + 1}</strong>
-    <strong data-line-title>${escapeText(name)}</strong><span data-line-incomplete hidden>Не заполнено</span>
-    <span data-line-meta>${escapeText(lineMeasurements(row))}</span></summary>`;
+    <strong data-line-title>${escapeValue(name)}</strong><span data-line-incomplete hidden>Не заполнено</span>
+    <span data-line-meta>${escapeValue(lineMeasurements(row))}</span></summary>`;
 }
 
 export function employeeReportView({assignment, escapeHtml, reportItemSummary, submittedConsumables, reportAdditionsView}) {
@@ -43,9 +43,9 @@ export function employeeReportView({assignment, escapeHtml, reportItemSummary, s
   const works = items.map((item, index) => {
     const parameters = [workSize(item), positions.get(item.position), workLevel(item)].filter(Boolean).join(' · ');
     return `<li><details class="employee-saved-line"><summary class="employee-line-heading">
-      <strong data-line-title>${escapeText(item.work_name || `Работа ${index + 1}`)}</strong>
-      <span data-line-meta>${escapeText(parameters)}</span>
-      ${item.quantity ? `<span class="employee-work-quantity">${escapeText(item.quantity)} шт.</span>` : ''}
+      <strong data-line-title>${escapeValue(item.work_name || `Работа ${index + 1}`)}</strong>
+      <span data-line-meta>${escapeValue(parameters)}</span>
+      ${item.quantity ? `<span class="employee-work-quantity">${escapeValue(item.quantity)} шт.</span>` : ''}
     </summary><div class="employee-line-description"><p>${escapeHtml(reportItemSummary(item))}</p>${measurementFiles(item.work_details)}
       ${item.comment_text ? `<p class="employee-work-comment">${escapeHtml(item.comment_text)}</p>` : ''}
     </div></details></li>`;
@@ -68,7 +68,6 @@ const levels = [['floor','Этаж'], ['basement','Подвал'], ['technical_f
 const objectParts = [['house','Дом'], ['building','Корпус'], ['parking','Паркинг'], ['commercial','Коммерческие помещения']];
 const methods = [['drilling','Сверление'], ['cutting','Резка'], ['combined','Комбинированный']];
 const workPositions = [['floor','Пол'], ['wall','Стена'], ['ceiling','Потолок']];
-const escapeAttribute = value => escapeText(value).replaceAll('"', '&quot;');
 
 function fieldControl(label, input, classes = '', hidden = false) {
   return `<div class="control ${classes}"${hidden ? ' hidden' : ''}><label>${label}</label>${input}</div>`;
@@ -76,13 +75,13 @@ function fieldControl(label, input, classes = '', hidden = false) {
 
 function selectField(name, value, choices, placeholder = '', attributes = 'required') {
   const options = choices.map(([id, label]) =>
-    `<option value="${escapeAttribute(id)}"${String(id) === String(value) ? ' selected' : ''}>${escapeText(label)}</option>`);
-  if (placeholder) options.unshift(`<option value="">${escapeText(placeholder)}</option>`);
+    `<option value="${escapeValue(id)}"${String(id) === String(value) ? ' selected' : ''}>${escapeValue(label)}</option>`);
+  if (placeholder) options.unshift(`<option value="">${escapeValue(placeholder)}</option>`);
   return `<select name="${name}" ${attributes}>${options.join('')}</select>`;
 }
 
 function numberField(name, value, attributes, decimal = false) {
-  return `<input name="${name}" type="number" inputmode="${decimal ? 'decimal' : 'numeric'}" ${attributes} value="${escapeAttribute(value)}">`;
+  return `<input name="${name}" type="number" inputmode="${decimal ? 'decimal' : 'numeric'}" ${attributes} value="${escapeValue(value)}">`;
 }
 
 export function reportLineFields(row, index, catalog, canRemove) {
@@ -90,7 +89,7 @@ export function reportLineFields(row, index, catalog, canRemove) {
     || (!row.catalog_item_id && catalog.works.length === 1 ? catalog.works[0] : null);
   const choices = catalog.works.map(item => [item.id,item.name]);
   const placeholder = 'Выберите работу';
-  const workField = fieldControl('Вид работы', `<div class="employee-work-picker"><span aria-hidden="true">${escapeText(work?.name || placeholder)}</span>
+  const workField = fieldControl('Вид работы', `<div class="employee-work-picker"><span aria-hidden="true">${escapeValue(work?.name || placeholder)}</span>
     ${selectField('catalog_item_id', work?.id, choices, work ? '' : placeholder, `data-work-select="${index}" required`)}</div>`, 'report-control-wide');
   const repeat = canRemove && index > 0 && (!work || catalog.works.length === 1)
     ? `<button class="ec-secondary report-control-wide" type="button" data-repeat-parameters="${index}" hidden>Такие же параметры, как в работе ${index}</button>` : '';
@@ -123,7 +122,7 @@ export function reportLineFields(row, index, catalog, canRemove) {
       ${linear ? '' : fieldControl('Назначение отверстия', selectField('purpose_id', row.purpose_id, catalog.purposes.map(item => [item.id,item.name]), 'Выберите назначение'), 'report-control-wide')}
       ${geometry}${components}
       ${fieldControl('Толщина, мм', numberField('thickness_mm', row.thickness_mm, sizeLimits))}
-      ${linear ? `<input type="hidden" name="quantity" data-cut-quantity value="${escapeAttribute(row.quantity)}">` :
+      ${linear ? `<input type="hidden" name="quantity" data-cut-quantity value="${escapeValue(row.quantity)}">` :
         fieldControl(round ? 'Количество, шт.' : 'Готовых проёмов, шт.', numberField('quantity', row.quantity, quantityLimits))}
       ${measurementFields(row,work,catalog)}
       ${fieldControl('Уровень', selectField('location_level_type', row.location_level_type, levels, 'Выберите', `data-level-select="${index}" required`), 'employee-level-control')}
@@ -139,7 +138,7 @@ export function reportLineFields(row, index, catalog, canRemove) {
         </div>
       </div>
       <details class="employee-line-note report-control-wide"${row.comment_text ? ' open' : ''}>
-        <summary>Комментарий к работе</summary><textarea name="comment_text" aria-label="Комментарий к работе" maxlength="500" rows="2">${escapeText(row.comment_text)}</textarea>
+        <summary>Комментарий к работе</summary><textarea name="comment_text" aria-label="Комментарий к работе" maxlength="500" rows="2">${escapeValue(row.comment_text)}</textarea>
       </details>
   `);
 }

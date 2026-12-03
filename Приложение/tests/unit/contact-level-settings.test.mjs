@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { systemSettings } from '../../public/manager/settings/settings-page.js';
+import { levelsForObjectEditor } from '../../public/manager/objects/editor-levels.js';
 import { ContactLevelSettings, mountContactLevelSettings } from '../../public/manager/settings/contact-level-settings.js';
 const catalog = { version: 4, levels: [{ id: 'upper', name: 'Руководство' }, { id: 'site', name: 'На объекте' }] };
 
@@ -139,11 +139,7 @@ test('пустые названия и дубликаты останавлива
 });
 
 test('вкладка иерархии существует для управления настройками, обычное управление доступом её не открывает', () => {
-  const app = readFileSync(new URL('../../public/manager/app.js', import.meta.url), 'utf8');
-  const fn = app.slice(app.indexOf('function systemSettings()'), app.indexOf('async function load(restoreRoute'));
-  const render = (settingsSection, permissions) => runInNewContext(fn + '; systemSettings()', {
-    settingsSection, can: key => permissions.includes(key), items: {}, emailFormOpen: false, escapeHtml: String,
-  });
+  const render = (section, permissions) => systemSettings({}, { section }, key => permissions.includes(key));
   const hierarchy = render('contact-levels', ['manage_settings']);
   assert.match(hierarchy, /aria-selected="true"[^>]+aria-controls="settings-contact-levels"[^>]*>Иерархия контактов<\/button>/);
   assert.match(hierarchy, /id="settings-contact-levels"[^>]+role="tabpanel"/);
@@ -152,17 +148,16 @@ test('вкладка иерархии существует для управле
 });
 
 test('при повторном открытии контактов доступны свежие уровни, создание заявки работает без справочника', async () => {
-  const app = readFileSync(new URL('../../public/manager/app.js', import.meta.url), 'utf8');
-  const start = app.indexOf('function levelsForObjectEditor(');
-  assert.ok(start >= 0, 'редактор запрашивает уровни для нужной секции объекта');
-  const source = app.slice(start, app.indexOf('async function showObjectEditor(', start));
   let snapshot = catalog;
   let reads = 0;
-  const get = runInNewContext(source + '; levelsForObjectEditor', {
-    can: () => true,
-    api: async () => {},
-    getContactLevels: async () => { reads++; return snapshot; },
-  });
+  const read = async (path, input, method) => {
+    assert.equal(path, '/api/manager/settings/contact-levels');
+    assert.equal(method, 'GET');
+    reads++;
+    return snapshot;
+  };
+  const get = (section, record) => levelsForObjectEditor(section, record, () => true, read);
+  assert.deepEqual(await levelsForObjectEditor('contacts', { id: 1 }, () => false, read), []);
   assert.deepEqual(await get('contacts', { id: 1 }), catalog.levels);
   snapshot = { version: 5, levels: [...catalog.levels].reverse() };
   assert.deepEqual(await get('contacts', { id: 1 }), snapshot.levels);

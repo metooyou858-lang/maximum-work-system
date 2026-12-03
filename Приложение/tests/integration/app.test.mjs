@@ -41,9 +41,10 @@ test('рабочий контур: вход, права и основные ре
   };
 
   try {
+    const canonicalModules = ['shared/html.js', 'shared/status-message.js'];
     const publicAssets = {
       'text/javascript; charset=utf-8': [
-        'app.js', 'objects/objects-list.js', 'employee/employee-cabinet.js', 'employee/employee-report.js',
+        'app.js', ...canonicalModules, 'objects/objects-list.js', 'employee/employee-cabinet.js', 'employee/employee-report.js',
         'reports/report-revision.js', 'warehouse/supply-view.js', 'settings/contact-level-settings.js', 'shared/phone.js',
       ],
       'text/css; charset=utf-8': ['styles.css', 'objects/object-materials.css', 'employee/employee-cabinet.css', 'employee/employee-report.css'],
@@ -58,7 +59,7 @@ test('рабочий контур: вход, права и основные ре
           assert.equal(asset.status, 200, prefix + file);
           assert.equal(asset.headers.get('content-type'), type);
           assert.deepEqual(Buffer.from(await asset.arrayBuffer()), bytes);
-          if (file.includes('/') && !file.startsWith('fonts/')) {
+          if (file.includes('/') && !file.startsWith('fonts/') && !canonicalModules.includes(file)) {
             const oldPath = prefix + file.split('/').at(-1) + '?v=1';
             const legacy = await fetch(origin + oldPath, { redirect: 'manual' });
             assert.equal(legacy.status, 308, oldPath);
@@ -69,7 +70,7 @@ test('рабочий контур: вход, права и основные ре
       }
     }
     for (const prefix of ['/', '/manager/']) {
-      for (const file of ['fonts/missing.ttf', 'fonts/Manrope-OFL.txt', 'objects/unknown.js', 'index.html']) {
+      for (const file of ['fonts/missing.ttf', 'fonts/Manrope-OFL.txt', 'objects/unknown.js', 'index.html', ...canonicalModules.map(path => path.split('/').at(-1))]) {
         assert.equal((await fetch(origin + prefix + file)).status, 404, prefix + file);
       }
     }

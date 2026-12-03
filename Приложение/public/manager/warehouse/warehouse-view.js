@@ -1,3 +1,6 @@
+import { escapeHtml as esc } from '../shared/html.js';
+import { showErrorMessage } from '../shared/status-message.js';
+
 const labels = {
   receipt: 'Принять на базу', issue: 'Выдать сотруднику', return: 'Вернуть на базу', reconcile_holder:'Указать получателя',
   adjustment: 'Сверить остаток', report_consumption: 'Расход по отчёту',
@@ -13,7 +16,6 @@ const viewLabels = { stock: 'Остатки', equipment: 'Оборудовани
 const stockNeeds = [{id:'',name:'Все материалы'},{id:'purchase',name:'Нужна закупка'},{id:'replenishment',name:'К отправке'}];
 const stockLedgerBatchSize = 100;
 const statuses = { pending: 'На проверке', posted: 'Проведено', dismissed: 'Закрыто без списания' };
-const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
 const qty = value => Number(value).toLocaleString('ru-RU', { maximumFractionDigits: 3 });
 const timestamp = value => value ? new Date(value).toLocaleString('ru-RU') : '—';
 const day = value => value ? esc(value.split('-').reverse().join('.')) : '—';
@@ -469,7 +471,11 @@ export async function loadMaterialHistory(root,id,api) {
     const result = await api(`/api/manager/warehouse/items/${encodeURIComponent(id)}/movements`,undefined,'GET');
     if (root.isConnected) root.innerHTML = journalResults(result);
   } catch (error) {
-    if (root.isConnected) root.innerHTML = `<p role="alert">${esc(error.message)}</p><button type="button" data-retry-history>Повторить загрузку</button>`;
+    if (root.isConnected) {
+      showErrorMessage(root, error.message, {
+        className: '', retryLabel: 'Повторить загрузку', retryData: 'retryHistory',
+      });
+    }
   }
 }
 
@@ -853,8 +859,11 @@ function bindObjectWarehouse(root,{objectId,objectName,withStock,withSummary = t
         if (dialog.isConnected && !popup.closing) state.innerHTML = objectWarehouseSummary(data);
       } catch (error) {
         if (!dialog.isConnected || popup.closing) return;
-        state.innerHTML = `<p class="object-warehouse-empty" role="alert">${esc(error.message)}</p>${error.status === 403
-          ? '' : '<button type="button" data-object-warehouse-retry>Повторить загрузку</button>'}`;
+        showErrorMessage(state, error.message, {
+          className: 'object-warehouse-empty',
+          retryLabel: error.status === 403 ? undefined : 'Повторить загрузку',
+          retryData: 'objectWarehouseRetry',
+        });
       }
     }
     state.addEventListener('click',event => {

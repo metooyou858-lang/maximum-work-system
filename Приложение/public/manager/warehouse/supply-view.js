@@ -1,3 +1,4 @@
+import { escapeHtml as escape } from '../shared/html.js';
 import { supplyMovements, warehousePopup, warehousePopupHeader } from './warehouse-view.js';
 
 const warehouse = '/api/manager/warehouse';
@@ -5,7 +6,6 @@ const states = {new:'Новая',in_progress:'В работе',completed:'Дос
 const shipmentStates = {in_transit:'В пути',delivered:'Доставлена',returned:'Возвращена',settled:'Доставка завершена'};
 const actionNames = {create:'Новая заявка',dispatch:'Отправить с базы',return:'Вернуть на базу',close:'Закрыть остаток',take:'Взять в работу'};
 const saved = {create:'Заявка создана.',dispatch:'Отправка проведена.',return:'Возврат проведён.',close:'Остаток закрыт.',take:'Заявка взята в работу.',open:'Ознакомление зафиксировано.'};
-const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const dateFormat = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short'});
 const detailDateFormat = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium'});
 const date = (value,format = dateFormat) => value ? `<time datetime="${escape(value)}">${format.format(new Date(value))}</time>` : '—';

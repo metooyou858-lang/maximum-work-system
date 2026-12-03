@@ -259,7 +259,12 @@ async function settleHandoff(tx, actor, handoffId, input, warehouseCancellation)
 export async function personalKit(db, employeeId) {
   const [items,equipment,transfers,recipients] = await Promise.all([
     listWarehouseItemsForEmployee(db,employeeId),
-    db.prepare('SELECT '+equipmentFields+equipmentJoins+' WHERE person.id=? OR courier.id=? ORDER BY e.name,e.id').all(employeeId,employeeId),
+    db.prepare(`SELECT `+equipmentFields+`,
+      concat(COALESCE((SELECT max(m.id) FROM warehouse_equipment_movements m WHERE m.equipment_id=e.id),0),
+        ':',COALESCE(settled.last_id,0)) AS custody_revision`+equipmentJoins+`
+      LEFT JOIN (SELECT equipment_id,max(id) AS last_id FROM equipment_handoffs
+        WHERE status<>'pending' GROUP BY equipment_id) settled ON settled.equipment_id=e.id
+      WHERE person.id=? OR courier.id=? ORDER BY e.name,e.id`).all(employeeId,employeeId),
     db.prepare(`SELECT h.id,h.equipment_id,h.status,h.opened_at,h.resolved_at,h.shipment_line_id,h.note,h.photo_bytes IS NOT NULL AS has_photo,h.from_employee_id,h.to_employee_id,
       e.name,e.inventory_number,a.full_name AS from_name,b.full_name AS to_name
       FROM equipment_handoffs h JOIN work_equipment e ON e.id=h.equipment_id JOIN work_employees a ON a.id=h.from_employee_id
