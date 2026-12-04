@@ -49,9 +49,9 @@ function permissionGrid(granted) {
         'view_work_reports',
         'view_object_history',
         'employee_cabinet',
-        'submit_object_documents',
       ],
     ],
+    ['Документы по объектам', ['download_object_documents', 'submit_object_documents']],
     ['Склад', ['view_warehouse', 'manage_warehouse', 'manage_supply_requests']],
     ['Управление', ['manage_employees', 'manage_equipment', 'manage_access', 'manage_settings']],
   ];

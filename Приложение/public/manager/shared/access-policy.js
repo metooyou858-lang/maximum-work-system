@@ -23,7 +23,10 @@ export const permissionOptions = [
   ['employee_cabinet', 'Личный кабинет сотрудника'],
   ['manage_object_stages', 'Изменение этапов объекта: подготовка и завершение работ'],
   ['manage_supply_requests', 'Создание заявок снабжения и закрытие остатка'],
+  ['download_object_documents', 'Скачивать сданные документы'],
   ['submit_object_documents', 'Сдавать документы по объектам'],
+  ['view_object_contact_notes', 'Видеть внутренние пометки к контактам'],
+  ['edit_object_contact_notes', 'Добавлять и редактировать внутренние пометки'],
 ];
 
 export const permissionKeys = permissionOptions.map(([key]) => key);
@@ -31,11 +34,16 @@ export const objectFieldGroups = [
   { key: 'base', label: 'Основные данные', read: 'view_objects', write: 'edit_objects', fields: ['name', 'contractor_name', 'address', 'latitude', 'longitude', 'radius', 'address_verified'] },
   { key: 'notes', label: 'Заметки', read: 'view_object_notes', write: 'edit_object_notes', fields: ['description'] },
   { key: 'contacts', label: 'Контакты', read: 'view_object_contacts', write: 'edit_object_contacts', fields: ['contact_name', 'contact_phone', 'contact_details', 'customer_contacts'] },
+  { key: 'contact_notes', label: 'Внутренние пометки к контактам', read: 'view_object_contact_notes', write: 'edit_object_contact_notes', requiresRead: 'view_object_contacts', fields: ['contact_internal_notes'] },
   { key: 'contract', label: 'Договорные данные', read: 'view_object_contract', write: 'edit_object_contract', fields: ['official_name', 'contract_number', 'contract_details', 'contract_concluded', 'work_without_contract', 'contract_attachment', 'document_requirements', 'customer_inn', 'customer_kpp', 'customer_bank_name', 'customer_bank_bik', 'customer_bank_account', 'customer_correspondent_account'] },
   { key: 'prices', label: 'Цены', read: 'view_object_prices', write: 'edit_object_prices', fields: ['price_details'] },
 ];
 
 const has = (permissions, key) => Array.isArray(permissions) && permissions.includes(key);
+export function canDownloadObjectDocuments(permissions) {
+  return has(permissions, 'view_objects') && has(permissions, 'download_object_documents');
+}
+
 export function canSubmitObjectDocuments(permissions) {
   return has(permissions, 'employee_cabinet') && has(permissions, 'submit_object_documents');
 }
@@ -47,7 +55,8 @@ const objectPermissions = [...new Set([
 
 export function canViewField(permissions, field) {
   const group = objectFieldGroups.find(item => item.fields.includes(field));
-  return Boolean(group && has(permissions, 'view_objects') && has(permissions, group.read));
+  return Boolean(group && has(permissions, 'view_objects') && has(permissions, group.read)
+    && (!group.requiresRead || has(permissions, group.requiresRead)));
 }
 
 export function canEditField(permissions, field) {
@@ -61,6 +70,7 @@ export function permissionErrors(permissions) {
   if (has(permissions, 'submit_object_documents') && !has(permissions, 'employee_cabinet')) errors.push('Для сдачи документов по объектам требуется право «Личный кабинет сотрудника».');
   if (objectPermissions.some(key => has(permissions, key)) && !has(permissions, 'view_objects')) errors.push('Для работы с объектами требуется право «Просмотр объектов».');
   for (const group of objectFieldGroups) {
+    if (group.requiresRead && has(permissions, group.read) && !has(permissions, group.requiresRead)) errors.push('Для просмотра пометок требуется право «Просмотр контактов объекта».');
     if (has(permissions, group.write) && !has(permissions, group.read)) errors.push(`Для изменения раздела «${group.label}» требуется право его просмотра.`);
   }
   return errors;

@@ -78,7 +78,7 @@ test('склад: миграция 19 создаёт базу и места об
   await grant('view_warehouse');
   await grant('manage_warehouse');
   assert.equal((await db.prepare('SELECT COUNT(*)::int AS count FROM schema_migrations WHERE version=19').get()).count, 1);
-  assert.deepEqual(await db.prepare('SELECT * FROM work_objects WHERE id=?').get(object.id), object);
+  assert.deepEqual(await db.prepare('SELECT * FROM work_objects WHERE id=?').get(object.id), { ...object, contact_internal_notes: {} });
   assert.deepEqual(await db.prepare('SELECT id,name,inventory_number,equipment_type,created_at,updated_at FROM work_equipment WHERE id=?').get(equipment.id), equipment);
   assert.deepEqual(await db.prepare('SELECT serial_number,warehouse_place_id FROM work_equipment WHERE id=?').get(equipment.id), {
     serial_number: '', warehouse_place_id: null,
@@ -221,6 +221,34 @@ async function createReport(db, actor, object, { arrived = true } = {}) {
     VALUES(?,43,132,10,0,1,?)`).run(assignment.id, now);
   return db.prepare('INSERT INTO work_day_reports(assignment_id,submitted_at) VALUES(?,?) RETURNING id').get(assignment.id, now);
 }
+
+test('сводка связывает виды работ с машинами из отчёта и сохраняет старые строки без техники', async () => stockFixture(async ({
+  db, actor, object, equipment, warehouse,
+}) => {
+  const report = await createReport(db, actor, object);
+  const catalog = await db.prepare("SELECT id FROM work_catalog_items WHERE code='technical_round'").get();
+  const addLine = (name, details) => db.prepare(`INSERT INTO work_report_items
+    (report_id,catalog_item_id,work_name,purpose_name,shape,diameter_mm,thickness_mm,position,quantity,work_details,created_at)
+    VALUES(?,?,?,'','round',75,180,'floor',1,?::jsonb,?)`).run(report.id,catalog.id,name,JSON.stringify(details),now);
+  const registered = {equipment_id:equipment.id,equipment_name:'Установка на момент работ',equipment_serial:'СЕР-100'};
+  await addLine('Сверление', registered);
+  await addLine('Сверление', registered);
+  await addLine('Расширение', {equipment_serial:'РУЧ-7'});
+  await addLine('Расширение', registered);
+  await addLine('Старая работа', {});
+
+  const summary = await warehouse.objectWarehouseSummary(db,object.id,true,{includeWorkEquipment:true});
+  const machine = {id:equipment.id,name:'Установка на момент работ',inventory_number:equipment.inventory_number,serial_number:'СЕР-100'};
+  const manual = {id:null,name:'Машина по отчёту',inventory_number:null,serial_number:'РУЧ-7'};
+  assert.deepEqual(summary.work_equipment, [
+    {work_name:'Расширение',equipment:[manual,machine]},
+    {work_name:'Сверление',equipment:[machine]},
+    {work_name:'Старая работа',equipment:[]},
+  ]);
+  assert.deepEqual(summary.equipment, [
+    {...manual,equipment_type:null}, {...machine,equipment_type:equipment.equipment_type},
+  ]);
+}));
 
 test('из 50 выданных на первую площадку 8 списываются на фактическом объекте, у коллеги остаток сохраняется', async () => stockFixture(async ({
   db, base, holder, employee, object, actor, item, movement, warehouse,

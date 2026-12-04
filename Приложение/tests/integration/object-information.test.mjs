@@ -351,6 +351,9 @@ test('учебный отчёт: выбранная площадка откры�
   const report = submitted[0].data;
   const reportId = report.practice_report_id;
   assert.ok(reportId);
+  const production = await request('/api/manager/objects/'+site.id+'/warehouse',undefined,owner);
+  assert.equal(production.status,200);
+  assert.deepEqual(production.data.work_equipment,[]);
   assert.equal(report.status, 'reported');
   assert.equal(report.report_text, command.report_text);
   assert.equal(report.object_id, site.id);

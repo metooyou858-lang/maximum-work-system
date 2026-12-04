@@ -52,12 +52,14 @@ test('migration12 сохраняет фактические права, исто
   await db.prepare("INSERT INTO audit_log(user_id,event,created_at) VALUES(?,'legacy_event','before')").run(manager.userId);
   await migrateDatabase(db);
   const rights = await effective(db, manager.userId);
-  assert.deepEqual(rights, [...permissionKeys.slice(0, 14), 'manage_settings', 'manage_access'].sort());
-  assert.deepEqual(await configured(db, manager.employeeId), rights);
+  assert.deepEqual(rights, [...permissionKeys.slice(0, 14), 'manage_settings', 'manage_access', 'download_object_documents'].sort());
+  assert.deepEqual((await configured(db, manager.employeeId)).sort(), rights);
   assert.deepEqual(await configured(db, limited.employeeId), ['employee_cabinet']);
-  assert.deepEqual(await configured(db, pending.employeeId), rights);
+  assert.deepEqual((await configured(db, pending.employeeId)).sort(), rights);
   assert.equal(rights.includes('manage_objects'), false);
   assert.equal(rights.includes('manage_object_stages'), false, 'Новое право не выдаётся legacy-пользователю автоматически');
+  assert.equal(rights.includes('view_object_contact_notes'), false);
+  assert.equal(rights.includes('edit_object_contact_notes'), false);
   await assert.rejects(db.prepare("INSERT INTO user_permissions(user_id,permission) VALUES(?,'manage_objects')").run(manager.userId), error => error.code === '23514');
   const production = await db.prepare('SELECT * FROM work_objects WHERE id=1').get();
   assert.equal(production.stage, 'production');
@@ -104,6 +106,40 @@ test('право сдачи документов после обновления
   assert.deepEqual(await effective(db, active.userId), ['employee_cabinet']);
   assert.deepEqual(await configured(db, active.employeeId), ['employee_cabinet']);
   assert.deepEqual(await configured(db, pending.employeeId), rights);
+}));
+
+test('обновление разово сохраняет скачивание у прежних обладателей обоих прав просмотра', async () => isolated(async db => {
+  await migrateThrough(db, 39);
+  const oldDownload = ['view_object_contract', 'view_objects'];
+  const newDownload = 'download_object_documents';
+  const manager = await employee(db, 'document-manager', ['manage_access']);
+  const full = await employee(db, 'document-full', oldDownload, 'active', ['view_objects']);
+  const limited = await employee(db, 'document-limited', ['view_objects'], 'active', oldDownload);
+  const submitter = await employee(db, 'document-submitter', ['employee_cabinet', 'submit_object_documents']);
+  const invitation = await employee(db, 'document-invite-full', [], 'pending_activation', oldDownload);
+  const limitedInvitation = await employee(db, 'document-invite-limited', [], 'pending_activation', ['view_object_contract']);
+  await assert.rejects(db.prepare('INSERT INTO user_permissions(user_id,permission) VALUES(?,?)').run(full.userId, newDownload), error => error.code === '23514');
+
+  await migrateDatabase(db);
+  assert.deepEqual(await effective(db, full.userId), [newDownload, ...oldDownload]);
+  assert.deepEqual((await configured(db, full.employeeId)).filter(key => key === newDownload), [newDownload]);
+  assert.deepEqual(await effective(db, limited.userId), ['view_objects']);
+  assert.deepEqual(await configured(db, limited.employeeId), oldDownload);
+  assert.deepEqual(await effective(db, submitter.userId), ['employee_cabinet', 'submit_object_documents']);
+  assert.deepEqual((await configured(db, invitation.employeeId)).sort(), [newDownload, ...oldDownload]);
+  assert.deepEqual(await configured(db, limitedInvitation.employeeId), ['view_object_contract']);
+
+  const fresh = await employee(db, 'document-fresh', oldDownload);
+  await setEmployeePermissions(db, manager.userId, full.employeeId, oldDownload);
+  await setEmployeePermissions(db, manager.userId, invitation.employeeId, oldDownload);
+  await setEmployeePermissions(db, manager.userId, limitedInvitation.employeeId, [newDownload]);
+  await migrateDatabase(db);
+  for (const worker of [full, fresh]) {
+    assert.deepEqual(await effective(db, worker.userId), oldDownload);
+    assert.deepEqual((await configured(db, worker.employeeId)).sort(), oldDownload);
+  }
+  assert.deepEqual((await configured(db, invitation.employeeId)).sort(), oldDownload);
+  assert.deepEqual(await configured(db, limitedInvitation.employeeId), [newDownload]);
 }));
 
 test('права меняются атомарно с актуальной авторизацией и защитой последнего управляющего', async () => isolated(async db => {

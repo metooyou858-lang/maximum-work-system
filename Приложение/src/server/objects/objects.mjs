@@ -3,9 +3,9 @@ import { normalizeContactPhone } from '../../../public/manager/shared/phone.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { contractUpload, customerContacts, displayedContacts, displayedRequirements, documentRequirements } from './object-information.mjs';
+import { contactInternalNotes, contractUpload, customerContacts, displayedContacts, displayedRequirements, documentRequirements } from './object-information.mjs';
 import { objectWorkPlan } from '../work/employee-work-plans.mjs';
-import { displayDocumentAssignees, documentCabinetAccess, documentChanges, resolveDocumentAssignees } from './object-documents.mjs';
+import { canSubmitAssignedDocuments, displayDocumentAssignees, documentChanges, resolveDocumentAssignees } from './object-documents.mjs';
 import { lockPermissionSnapshot } from '../access/access.mjs';
 import { reportAdditionsSql, reportConsumablesSql } from '../work/work-reports.mjs';
 
@@ -14,7 +14,9 @@ const invalid = message => { const error = new Error(message); error.status = 40
 // The legacy contractor_name key is retained for compatible clients and assignment snapshots.
 const paymentFields = ['customer_inn', 'customer_kpp', 'customer_bank_name', 'customer_bank_bik', 'customer_bank_account', 'customer_correspondent_account'];
 export const objectFields = ['name', 'description', 'official_name', 'contractor_name', ...paymentFields, 'address', 'latitude', 'longitude', 'radius', 'address_verified', 'contact_name', 'contact_phone', 'contact_details', 'contract_details', 'price_details', 'contract_number', 'contract_concluded', 'work_without_contract', 'customer_contacts', 'document_requirements'];
-const jsonFields = new Set(['customer_contacts', 'document_requirements']);
+// Internal contact notes belong to the current card only, outside lists and production snapshots.
+const writableFields = [...objectFields, 'contact_internal_notes'];
+const jsonFields = new Set(['customer_contacts', 'document_requirements', 'contact_internal_notes']);
 const storedValue = (field, value) => jsonFields.has(field) && value !== null ? JSON.stringify(value) : value;
 
 export function objectValues(input, previous = {}, levels = []) {
@@ -84,13 +86,14 @@ export function objectValues(input, previous = {}, levels = []) {
     if (contacts.length || result.contact_name || result.contact_phone) contacts[0] = { id: 'primary', position: '', show_to_workers: false, ...contacts[0], name: result.contact_name, phone: result.contact_phone };
     result.customer_contacts = contacts;
   }
+  result.contact_internal_notes = contactInternalNotes(input, previous, displayedContacts(result));
   if ((result.latitude === null) !== (result.longitude === null)) invalid('Укажите обе координаты объекта или оставьте точку пустой.');
   if (result.address_verified && (!result.address || result.latitude === null)) invalid('Для подтверждённого места нужны название и точка на карте.');
   // Editing free text or moving the marker cannot retain a previous Yandex confirmation.
   if (input.address_verified === undefined && ['address', 'latitude', 'longitude'].some(field => input[field] !== undefined && String(result[field]) !== String(previous[field]))) result.address_verified = 0;
   return result;
 }
-import { canViewField, canEditField } from '../../../public/manager/shared/access-policy.js';
+import { canDownloadObjectDocuments, canViewField, canEditField } from '../../../public/manager/shared/access-policy.js';
 
 
 const fail = (status, message) => { const error = new Error(message); error.status = status; throw error; };
@@ -98,7 +101,6 @@ const metadata = ['id', 'version', 'stage', 'production_version', 'released_at',
 const viewField = canViewField;
 const editField = (permissions, field) => canEditField(permissions, field) && (field !== 'document_requirements' || permissions.includes('manage_object_stages'));
 export const canEditDocumentRequirements = actor => editField(actor.permissions, 'document_requirements');
-export const canReadDocumentRequirements = actor => viewField(actor.permissions, 'document_requirements');
 const closurePermissions = ['manage_object_stages', 'release_objects', 'view_work_reports', 'view_object_contract', 'edit_object_contract'];
 const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
 const sameData = (left, right) => JSON.stringify(ordered(left)) === JSON.stringify(ordered(right));
@@ -130,7 +132,7 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
   };
   const checkInput = (input, actor, creating) => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'Проверьте данные объекта.');
-    if (Object.keys(input).some(key => !objectFields.includes(key) && key !== 'version')) fail(400, 'В карточке есть неподдерживаемые поля.');
+    if (Object.keys(input).some(key => !writableFields.includes(key) && key !== 'version')) fail(400, 'В карточке есть неподдерживаемые поля.');
     for (const field of Object.keys(input).filter(key => key !== 'version')) {
       const createBase = creating && actor.permissions.includes('create_objects') && ['name', 'contractor_name', 'address', 'latitude', 'longitude', 'radius', 'address_verified'].includes(field);
       if (!createBase && !editField(actor.permissions, field)) fail(403, 'Нет права изменять одно из переданных полей объекта.');
@@ -207,6 +209,7 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
       FROM (${objectWithLevels}) AS object`).get(id);
     if (!row) fail(404, 'Объект не найден.');
     const result = visibleObject(await represented(db, row), user.permissions);
+    if (viewField(user.permissions, 'contact_internal_notes')) result.contact_internal_notes = row.contact_internal_notes;
     if (result.document_requirements) result.document_requirements = await displayDocumentAssignees(db, result.document_requirements, row.signed_files);
     result.completion_checks = await completionChecks(db, row, user);
     if (markSeen) {
@@ -246,13 +249,15 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
     get,
     assertWorkAdmission,
     async completeEmployeeDocument(tx, actor, objectId, requirementId, input) {
-      if (!(await documentCabinetAccess(tx, actor)).canSubmit) fail(403, 'Нет права сдавать документы по объектам.');
+      if (!await canSubmitAssignedDocuments(tx, actor)) fail(403, 'Нет права сдавать документы по объектам.');
       const object = await tx.prepare('SELECT stage,closed_at,document_requirements FROM work_objects WHERE id=? FOR UPDATE').get(objectId);
       const previous = object?.document_requirements;
       const item = previous?.find(row => row.id === requirementId);
       if (!item || item.responsible_employee_id !== actor.employee_id || item.applicability !== 'required') fail(404, 'Поручение не найдено.');
       if (object.stage !== 'work_completed' || object.closed_at) fail(409, 'Сдача документа на этом этапе недоступна.');
       const upload = contractUpload(input, { signedDocument: true });
+      const receipt = (item, file) => ({ done_at: item.done_at ?? null,
+        signed_file: canDownloadObjectDocuments(actor.permissions) ? file : { name: file.name } });
       if (item.status === 'done') {
         const stored = await tx.prepare(`SELECT id,name,mime,size,(name=? AND mime=? AND bytes=?) AS matches
           FROM object_document_files WHERE object_id=? AND requirement_id=?`)
@@ -260,7 +265,7 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
         if (stored) {
           const { matches, ...signed_file } = stored;
           if (!matches) fail(409, 'Этот документ уже сдан.');
-          return { done_at: item.done_at ?? null, signed_file };
+          return receipt(item, signed_file);
         }
       }
       const now = new Date().toISOString();
@@ -275,30 +280,17 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
       await tx.prepare('UPDATE work_objects SET document_requirements=?,version=version+1,updated_at=? WHERE id=?').run(JSON.stringify(next), now, objectId);
       const event = item.status === 'done' ? 'object_document_file_uploaded' : 'object_document_changed';
       await auditDocuments(tx, actor, objectId, [item], [{ ...completed, signed_file }], event);
-      return { done_at: completed.done_at ?? null, signed_file };
-    },
-    async readEmployeeDocumentFile(tx, actor, fileId) {
-      const manager = canReadDocumentRequirements(actor);
-      if (!manager && !(await documentCabinetAccess(tx, actor)).active) fail(403, 'Нет доступа к документу.');
-      const file = await tx.prepare(`SELECT f.name,f.mime,f.bytes FROM object_document_files f JOIN work_objects o ON o.id=f.object_id
-        WHERE f.id=? AND (? OR EXISTS (SELECT 1 FROM jsonb_array_elements(o.document_requirements) d WHERE
-          d->>'id'=f.requirement_id AND d->>'applicability'='required' AND d->>'responsible_employee_id'=?::text))`)
-        .get(fileId, manager, actor.employee_id);
-      if (!file) fail(404, 'Файл документа не найден.');
-      return file;
+      return receipt(completed, signed_file);
     },
     async listEmployeeSites(tx, actor) {
       const sites = await tx.prepare(employeeSiteSql + ' ORDER BY o.name,o.id').all();
       const workplaces = sites.filter(site => admissionForFile(site, site.stored_name).allowed)
         .map(({ id, name, location }) => ({ id, name, location }));
-      const { active, canSubmit } = await documentCabinetAccess(tx, actor);
-      if (!active) return workplaces;
+      if (!await canSubmitAssignedDocuments(tx, actor)) return workplaces;
       const documentSites = await tx.prepare(`SELECT o.id,o.name,true AS document_only FROM work_objects o
         WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(o.document_requirements) d
-          WHERE d->>'applicability'='required' AND d->>'responsible_employee_id'=?::text
-            AND (? OR (d->>'status'='done' AND EXISTS (SELECT 1 FROM object_document_files f
-              WHERE f.object_id=o.id AND f.requirement_id=d->>'id'))))
-        ORDER BY o.name,o.id`).all(actor.employee_id, canSubmit);
+          WHERE d->>'applicability'='required' AND d->>'responsible_employee_id'=?::text)
+        ORDER BY o.name,o.id`).all(actor.employee_id);
       const workplaceIds = new Set(workplaces.map(row => row.id));
       return workplaces.concat(documentSites.filter(row => !workplaceIds.has(row.id)));
     },
@@ -320,14 +312,14 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
     },
     async create(input, user) {
       const id = await db.transaction(async tx => {
-        if (Object.hasOwn(input ?? {}, 'document_requirements')) await lockPermissionSnapshot(tx);
+        if (Object.hasOwn(input ?? {}, 'document_requirements') || Object.hasOwn(input ?? {}, 'contact_internal_notes')) await lockPermissionSnapshot(tx);
         const actor = await liveActor(tx, user);
         if (!actor.permissions.includes('create_objects')) fail(403, 'Нет права создавать объекты.');
         checkInput(input, actor, true);
         const now = new Date().toISOString();
         const value = await valuesForWrite(tx, input, {});
         if (value.contract_concluded) fail(409, 'Сначала сохраните объект и загрузите файл заключённого договора.');
-        const row = await tx.prepare(`INSERT INTO work_objects(${objectFields.join(',')},created_at,updated_at) VALUES(${objectFields.map(() => '?').join(',')},?,?) RETURNING id`).run(...objectFields.map(field => storedValue(field, value[field])), now, now);
+        const row = await tx.prepare(`INSERT INTO work_objects(${writableFields.join(',')},created_at,updated_at) VALUES(${writableFields.map(() => '?').join(',')},?,?) RETURNING id`).run(...writableFields.map(field => storedValue(field, value[field])), now, now);
         await audit(tx, actor.id, 'create_objects', row.lastInsertRowid, { version: 1, ...(value.work_without_contract ? { work_without_contract: { before: false, after: true } } : {}) });
         await auditDocuments(tx, actor, row.lastInsertRowid, null, value.document_requirements);
         return row.lastInsertRowid;
@@ -336,10 +328,10 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
     },
     async update(id, input, user) {
       await db.transaction(async tx => {
-        if (Object.hasOwn(input ?? {}, 'document_requirements')) await lockPermissionSnapshot(tx);
+        if (Object.hasOwn(input ?? {}, 'document_requirements') || Object.hasOwn(input ?? {}, 'contact_internal_notes')) await lockPermissionSnapshot(tx);
         const actor = await liveActor(tx, user);
         checkInput(input, actor, false); const version = expectedVersion(input);
-        if (!objectFields.some(field => Object.hasOwn(input, field))) fail(400, 'Нет изменений для сохранения.');
+        if (!writableFields.some(field => Object.hasOwn(input, field))) fail(400, 'Нет изменений для сохранения.');
         const previous = await tx.prepare('SELECT * FROM work_objects WHERE id=? FOR UPDATE').get(id);
         if (!previous) fail(404, 'Объект не найден.');
         if (previous.version !== version) fail(409, 'Другой сотрудник изменил объект. Ваш ввод сохранён; загрузите актуальную версию и проверьте правки.');
@@ -347,7 +339,7 @@ export function createObjectService(db, { dataDirectory, localArrivalPaused = fa
         const value = await valuesForWrite(tx, input, previous);
         if (previous.closed_at && ((Object.hasOwn(input, 'document_requirements') && !sameData(value.document_requirements, previous.document_requirements)) || value.contract_concluded !== previous.contract_concluded || value.work_without_contract !== previous.work_without_contract || value.contract_number !== previous.contract_number)) fail(409, 'Сначала возобновите объект, чтобы изменить условия его закрытия.');
         if (value.contract_concluded && !(await workAdmission(tx, { ...previous, contract_concluded: true })).contract) fail(409, 'Сначала загрузите файл заключённого договора.');
-        await tx.prepare(`UPDATE work_objects SET ${objectFields.map(field => `${field}=?`).join(',')},version=version+1,updated_at=? WHERE id=?`).run(...objectFields.map(field => storedValue(field, value[field])), now, id);
+        await tx.prepare(`UPDATE work_objects SET ${writableFields.map(field => `${field}=?`).join(',')},version=version+1,updated_at=? WHERE id=?`).run(...writableFields.map(field => storedValue(field, value[field])), now, id);
         await audit(tx, actor.id, 'update_objects', id, { previous_version: version, version: version + 1, fields: objectFields.filter(field => Object.hasOwn(input, field)), ...(value.work_without_contract !== previous.work_without_contract ? { work_without_contract: { before: previous.work_without_contract, after: value.work_without_contract } } : {}) });
         if (Object.hasOwn(input, 'document_requirements')) await auditDocuments(tx, actor, id, previous.document_requirements, value.document_requirements);
       });

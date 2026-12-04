@@ -1,4 +1,4 @@
-import { can, auth, api, apiRoot, canViewMaterials } from '../shared/session.js';
+import { can, auth, api, apiRoot } from '../shared/session.js';
 import { escapeHtml } from '../shared/html.js';
 import { objectDetails } from './object-editor.js';
 import { objectViewHistory } from './object-history.js';
@@ -9,12 +9,23 @@ import { animateObjectEntry } from './card-motion.js';
 import { mountObjectMaterials } from './object-materials.js';
 import { bindContractDownloads } from './editor-collections.js';
 import { openObjectReports } from './object-reports.js';
-import { bindDocumentSubmissions } from '../shared/document-submission.js';
+import { bindDocumentSubmissions, signedFileControl } from '../shared/document-submission.js';
+import { showErrorMessage } from '../shared/status-message.js';
+import { mountDocumentTasks } from '../employee/employee-cabinet.js';
 import { bindObjectWarehouse } from '../warehouse/warehouse-view.js';
 import { loadSupplyView } from '../warehouse/supply-loader.js';
 import { objectEditSectionFields } from './object-form.js';
 
 let materialsController = null;
+
+function submittedFileList(rows) {
+  return `<ul class="object-document-list">${rows.map(({ title, signed_file }) => `
+    <li class="object-document-with-file">
+      <div><strong class="handover-name">${escapeHtml(title)}</strong>
+        <span class="handover-file-name">${escapeHtml(signed_file.name)}</span></div>
+      ${signedFileControl(signed_file, { compact: true })}
+    </li>`).join('')}</ul>`;
+}
 
 function objectProductionActions(item) {
   const checks = item.completion_checks || {};
@@ -169,20 +180,40 @@ export function createObjectCard(render, showObjectEditor) {
       reports?.addEventListener('click', () => openObjectReports(manager.viewing, reports));
       const objectId = manager.viewing.id,
         closed = Boolean(manager.viewing.closed_at);
+      const documentOptions = { api, apiRoot, getToken: () => auth.token, permissions: auth.user.permissions };
+      const submittedFiles = root.querySelector('[data-object-submitted-files]');
+      let filesRequest = 0;
+      async function loadSubmittedFiles(retry) {
+        const request = ++filesRequest;
+        if (retry) retry.currentTarget.disabled = true;
+        try {
+          const rows = await api(`/api/manager/submitted-documents?object_id=${encodeURIComponent(objectId)}`, undefined, 'GET');
+          if (!submittedFiles.isConnected || request !== filesRequest) return;
+          submittedFiles.innerHTML = rows.length ? submittedFileList(rows) : '<p class="object-placeholder">Сданных файлов пока нет.</p>';
+          bindDocumentSubmissions(submittedFiles, documentOptions);
+        } catch (error) {
+          if (!submittedFiles.isConnected || request !== filesRequest) return;
+          showErrorMessage(submittedFiles, error.message, {
+            retryLabel: error.status === 403 ? undefined : 'Повторить загрузку',
+            onRetry: loadSubmittedFiles,
+          });
+        }
+      }
+      if (submittedFiles) void loadSubmittedFiles();
+      void mountDocumentTasks(root.querySelector('[data-document-tasks]'), {
+        ...documentOptions, separateSubmittedFiles: Boolean(submittedFiles),
+        onSubmitted: submittedFiles ? loadSubmittedFiles : undefined,
+      });
       const handover = root.querySelector('.object-completion-documents');
       if (handover)
         bindDocumentSubmissions(handover, {
-          api,
-          apiRoot,
-          getToken: () => auth.token,
+          ...documentOptions,
           onSubmitted: () => refreshSubmittedDocuments(handover, objectId),
         });
       const canRequest = can('view_objects') && can('manage_supply_requests');
       bindObjectWarehouse(root, {
         objectId,
         objectName: manager.viewing.official_name || manager.viewing.name,
-        withStock: canViewMaterials(),
-        withSummary: canViewMaterials() || can('manage_equipment'),
         api,
         onSupply: canRequest
           ? (target, createOnOpen) => loadSupplyView(target, 'bindObjectSupply', { objectId, closed, createOnOpen })

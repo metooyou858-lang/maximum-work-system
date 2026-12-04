@@ -1,6 +1,6 @@
 import { editorState, objectInput, assigneesForObjectEditor } from './editor-state.js';
 import { manager } from '../management/manager-state.js';
-import { sameObjectValue, canEditObjectDraftField, rebaseDocumentAction } from './object-form.js';
+import { sameObjectValue, canEditObjectDraftField, rebaseContactNotes, rebaseDocumentAction } from './object-form.js';
 import { api, auth, can } from '../shared/session.js';
 import { showErrorMessage } from '../shared/status-message.js';
 import { levelsForObjectEditor } from './editor-levels.js';
@@ -200,12 +200,14 @@ export function createObjectSave({ render, closeObjectEditor, changeDocumentActi
         !canEditObjectDraftField(auth.user.permissions, 'contract_attachment', latest);
       if (unavailableFile) editorState.pendingContractFile = null;
       let unavailableDraft = false;
+      let removedContact = false;
       for (const field of Object.keys(draft))
         if (field !== 'version' && !sameObjectValue(field, draft[field], original[field])) {
           if (!canEditObjectDraftField(auth.user.permissions, field, latest)) {
             unavailableDraft = true;
             continue;
           }
+          if (field === 'contact_internal_notes') continue;
           preserved[field] = draft[field];
           if (
             !sameObjectValue(field, latest[field], original[field]) &&
@@ -213,6 +215,17 @@ export function createObjectSave({ render, closeObjectEditor, changeDocumentActi
           )
             conflicts[field] = latest[field];
         }
+      if (Object.hasOwn(draft, 'contact_internal_notes') && canEditObjectDraftField(auth.user.permissions, 'contact_internal_notes', latest)) {
+        const update = rebaseContactNotes(
+          original.contact_internal_notes,
+          draft.contact_internal_notes,
+          latest.contact_internal_notes,
+          preserved.customer_contacts || latest.customer_contacts || [],
+        );
+        preserved.contact_internal_notes = update.notes;
+        if (Object.keys(update.conflicts).length) conflicts.contact_internal_notes = update.conflicts;
+        removedContact = update.removedContact;
+      }
       editorState.base = { ...latest };
       manager.editing = { ...latest, ...preserved, _conflicts: conflicts };
       manager.viewing = latest;
@@ -222,6 +235,7 @@ export function createObjectSave({ render, closeObjectEditor, changeDocumentActi
       if (unavailableFile || unavailableDraft)
         document.querySelector('#form-error').textContent =
           `${unavailableFile ? 'Выбранный файл не загружен. ' : ''}${latest.closed_at ? 'Объект закрыт; изменения условий договора и документов не перенесены в форму.' : 'Правки полей, для которых больше нет прав, не перенесены в форму.'} Другие разрешённые правки сохранены. Показаны актуальные сохранённые сведения.`;
+      if (removedContact) document.querySelector('#form-error').append(' Контакт с изменённой пометкой удалён. Правки остальных контактов перенесены в форму.');
     } catch (error) {
       if (!form.isConnected) return;
       const target = form.querySelector('#form-error');

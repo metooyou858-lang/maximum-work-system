@@ -10,6 +10,7 @@ import { createPostgresDatabase } from '../../src/server/database/postgres.mjs';
 import { migrateDatabase, migrations } from '../../src/server/database/schema.mjs';
 import { createPasswordHash } from '../../src/server/access/security.mjs';
 import { attachConcludedContract } from './object-contract-fixture.mjs';
+import { createObjectService } from '../../src/server/objects/objects.mjs';
 
 const database = process.env.TEST_DATABASE_URL;
 if (!database || !/(?:^|_)test$/i.test(new URL(database).pathname.slice(1))) throw new Error('Нужна отдельная TEST_DATABASE_URL с суффиксом _test.');
@@ -104,6 +105,94 @@ test('контакт заказчика: права, канонизация, о�
     assert.equal(response.status, 200); assert.equal(response.headers.get('content-type'), 'text/javascript; charset=utf-8');
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), phoneBytes);
   }
+}));
+
+test('внутренние пометки конкретных контактов имеют отдельные права и версию карточки', async () => fixture(async ({ app, request, actor, owner }) => {
+  const contactEditor = await actor('contacts.editor', ['view_objects', 'create_objects', 'view_object_contacts', 'edit_object_contacts', 'view_object_history']);
+  const contacts = [
+    { id: 'primary', name: 'Первый', show_to_workers: true },
+    { id: 'second', name: 'Второй', show_to_workers: true },
+  ];
+  const created = await request('/api/manager/objects', { name: 'Объект', customer_contacts: contacts }, contactEditor);
+  assert.equal(created.status, 201);
+  const path = `/api/manager/objects/${created.data.id}`;
+  const put = (token, version, changes) => request(path, { version, ...changes }, token, 'PUT');
+  const notes = { primary: 'Внутренний текст первого', second: 'Внутренний текст второго' };
+  const field = 'contact_internal_notes';
+  assert.equal((await put(contactEditor, 1, { [field]: notes })).status, 403);
+  assert.equal((await request('/api/manager/objects', { name: 'Объект', customer_contacts: contacts, [field]: notes }, contactEditor)).status, 403);
+  const reader = await actor('notes.reader', ['view_objects', 'view_object_contacts', 'view_object_contact_notes']);
+  const writer = await actor('notes.writer', ['view_objects', 'view_object_contacts', 'view_object_contact_notes', 'edit_object_contact_notes']);
+  assert.equal((await put(reader, 1, { [field]: notes })).status, 403);
+  const withNotes = await put(writer, 1, { [field]: notes });
+  assert.equal(withNotes.status, 200);
+  assert.deepEqual(withNotes.data[field], notes);
+  assert.deepEqual((await request(path, undefined, reader)).data[field], notes);
+  assert.equal((await put(writer, 1, { [field]: {} })).status, 409);
+  assert.equal((await put(writer, 2, { customer_contacts: [] })).status, 403);
+  for (const invalid of [null, [], 'текст', { second: 7 }, { second: 'я'.repeat(2001) }, { unknown: 'Текст' }]) {
+    assert.equal((await put(writer, 2, { [field]: invalid })).status, 400);
+  }
+  const reordered = await put(contactEditor, 2, { customer_contacts: contacts.toReversed() });
+  assert.equal(reordered.status, 200);
+  assert.deepEqual((await request(path, undefined, reader)).data[field], notes);
+  assert.deepEqual(await createObjectService(app.db).sharedContacts(created.data.id), [
+    { position: '', name: 'Второй', phone: '' }, { position: '', name: 'Первый', phone: '' }
+  ]);
+  const ready = await put(owner, reordered.data.version, { work_without_contract: true });
+  const released = await request(`${path}/release`, { version: ready.data.version }, owner);
+  assert.equal(released.status, 200);
+  for (const payload of [
+    reordered.data, (await request(path, undefined, contactEditor)).data, released.data.production_snapshot,
+    (await request('/api/manager/objects', undefined, owner)).data,
+    (await request('/api/manager/objects', undefined, contactEditor)).data
+  ]) {
+    const serialized = JSON.stringify(payload);
+    for (const privateValue of [field, ...Object.values(notes)]) assert.ok(!serialized.includes(privateValue));
+  }
+  const audit = await app.db.prepare("SELECT details FROM audit_log WHERE target_type='object' AND target_id=?").all(created.data.id);
+  for (const note of Object.values(notes)) assert.ok(!JSON.stringify(audit).includes(note));
+  const removed = await put(contactEditor, released.data.version, { customer_contacts: [contacts[1]] });
+  assert.equal(removed.status, 200);
+  const restored = await put(contactEditor, removed.data.version, { customer_contacts: contacts });
+  assert.equal(restored.status, 200);
+  assert.deepEqual((await request(path, undefined, reader)).data[field], { second: notes.second });
+  const limit = 'я'.repeat(2000);
+  const replaced = await put(writer, restored.data.version, { [field]: { primary: limit, second: '  ' } });
+  assert.equal(replaced.status, 200);
+  assert.deepEqual(replaced.data[field], { primary: limit });
+  const cleared = await put(writer, replaced.data.version, { [field]: {} });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual((await request(path, undefined, reader)).data[field], {});
+}));
+
+test('запись пометок дожидается начатого отзыва доступа', async () => fixture(async ({ app, request, actor, owner }) => {
+  const writer = await actor('notes.revoked', ['view_objects', 'create_objects', 'view_object_contacts', 'edit_object_contacts', 'view_object_contact_notes', 'edit_object_contact_notes']);
+  const contact = { customer_contacts: [{ id: 'site', name: 'Представитель' }] };
+  const notes = { contact_internal_notes: { site: 'Внутренний текст' } };
+  const created = await request('/api/manager/objects', { name: 'Исходный', ...contact }, owner);
+  assert.equal(created.status, 201);
+  const path = `/api/manager/objects/${created.data.id}`;
+  let writes;
+  await app.db.transaction(async tx => {
+    await tx.exec('SELECT pg_advisory_xact_lock(742513901)');
+    const { pid } = await tx.prepare('SELECT pg_backend_pid() AS pid').get();
+    await tx.exec("DELETE FROM user_permissions WHERE permission='edit_object_contact_notes' AND user_id=(SELECT id FROM users WHERE login='notes.revoked')");
+    writes = [
+      request('/api/manager/objects', { name: 'Новый', ...contact, ...notes }, writer),
+      request(path, { version: created.data.version, ...notes }, writer, 'PUT')
+    ];
+    const pending = Promise.all(writes);
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const outcome = await Promise.race([pending, tx.prepare("SELECT COUNT(*)::integer AS waiting FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ?=ANY(pg_blocking_pids(pid))").get(pid)]);
+      if (Array.isArray(outcome) || outcome.waiting >= 2) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail('Запросы не дошли до проверки доступа');
+  });
+  assert.deepEqual((await Promise.all(writes)).map(result => result.status), [403, 403]);
+  assert.deepEqual((await request(path, undefined, owner)).data.contact_internal_notes, {});
 }));
 
 test('миграция13→14 сохраняет legacy-текст и старый снимок без заполнения новых полей', async () => {

@@ -3,6 +3,7 @@ import { json, readJson } from '../http/messages.mjs';
 import { canWorkAsEmployee, hasPermission } from '../access/request-access.mjs';
 import * as warehouse from './warehouse.mjs';
 import * as custody from './equipment-custody.mjs';
+import { objectParticipants } from './object-participants.mjs';
 
 export function createWarehouseRoutes(db, { requireEmployee, requirePermission, withCurrentAccess }) {
   const withWarehouseWrite = async (req, run) => {
@@ -45,13 +46,23 @@ export function createWarehouseRoutes(db, { requireEmployee, requirePermission, 
       return json(res, 200, result);
     }
 
+    const participants = /^\/api\/manager\/objects\/(\d+)\/participants$/.exec(url.pathname);
+    if (req.method === 'GET' && participants) {
+      const actor = await requirePermission('view_objects')(req);
+      return json(res, 200, await objectParticipants(db, participants[1], actor));
+    }
+
     const objectWarehouseMatch = /^\/api\/manager\/objects\/(\d+)\/warehouse$/.exec(url.pathname);
     if (req.method === 'GET' && objectWarehouseMatch) {
       const actor = await requirePermission('view_objects')(req);
       const canViewStock = actor.permissions.includes('view_warehouse') || actor.permissions.includes('manage_warehouse');
-      if (!canViewStock && !actor.permissions.includes('manage_equipment'))
+      const includeLegacyEquipment = canViewStock || actor.permissions.includes('manage_equipment');
+      const includeWorkEquipment = actor.permissions.includes('view_work_reports');
+      if (!includeLegacyEquipment && !includeWorkEquipment)
         return json(res, 403, { error: 'Нет доступа к складским данным объекта.' });
-      return json(res, 200, await warehouse.objectWarehouseSummary(db, objectWarehouseMatch[1], canViewStock));
+      return json(res, 200, await warehouse.objectWarehouseSummary(db, objectWarehouseMatch[1], canViewStock, {
+        includeWorkEquipment, includeLegacyEquipment,
+      }));
     }
 
     if (req.method === 'GET' && url.pathname === '/api/manager/equipment/places') {

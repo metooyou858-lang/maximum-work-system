@@ -10,6 +10,41 @@ const item = { id: 7, name: 'Объект', contact_name: 'Анна', customer_c
 const contactLevels = [{ id: 'office', name: 'Руководители' }, { id: 'site', name: '<На площадке>' }];
 const editor = (record, permissions = permissionKeys) => objectEditor(record, escape, { section: 'contacts', permissions, contactLevels });
 
+test('внутренние пометки видны у своего контакта по отдельному праву, в том числе в свёрнутом списке', () => {
+  const contacts = [first, second, { id: 'c', name: 'Яна' }];
+  const record = { ...item, customer_contacts: contacts, contact_internal_notes: { a: '<Для Анны>', b: 'Для Антона', c: 'Для Яны' } };
+  const ordinary = ['view_objects', 'view_object_contacts', 'edit_object_contacts'];
+  const reader = ['view_objects', 'view_object_contacts', 'view_object_contact_notes'];
+  for (const render of [editor, (item, permissions) => objectDetails(item, escape, { permissions })]) {
+    const hidden = render(record, ordinary);
+    assert.doesNotMatch(hidden, /Внутренняя пометка|Для Анны|Для Антона|Для Яны/);
+    assert.match(hidden, /Уточнить сроки/);
+    const visible = render(record, reader);
+    assert.match(visible, /&lt;Для Анны&gt;/);
+    assert.match(visible, /Для Антона/);
+    assert.match(visible, /Для Яны/);
+    assert.doesNotMatch(visible, /<Для Анны>|data-contact-internal-note/);
+  }
+  const card = objectDetails(record, escape, { permissions: reader });
+  const rows = [...card.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(match => match[1]);
+  for (const [name, note] of [['Анна', '&lt;Для Анны&gt;'], ['Антон', 'Для Антона'], ['Яна', 'Для Яны']]) {
+    assert.ok(rows.some(row => row.includes(`<strong>${name}</strong>`) && row.includes(note)));
+  }
+  assert.doesNotMatch(card, /id="edit-object-contacts"/);
+});
+
+test('редактор внутренних пометок меняет пометки основного и дополнительного контакта с правами чтения обычных контактов', () => {
+  const permissions = ['view_objects', 'view_object_contacts', 'view_object_contact_notes', 'edit_object_contact_notes'];
+  const record = { ...item, contact_internal_notes: { a: 'Первая', b: 'Вторая' } };
+  assert.match(objectDetails(record, escape, { permissions }), /id="edit-object-contacts"/);
+  const markup = editor(record, permissions);
+  assert.match(markup, /<textarea[^>]*data-contact-internal-note="a"[^>]*maxlength="2000"[^>]*>Первая<\/textarea>/);
+  assert.match(markup, /<textarea[^>]*data-contact-internal-note="b"[^>]*maxlength="2000"[^>]*>Вторая<\/textarea>/);
+  assert.match(markup, /Сохранить изменения/);
+  assert.match(markup, /Уточнить сроки/);
+  assert.doesNotMatch(markup, /name="contact_name"|data-contact-field=|data-add-object-contact/);
+});
+
 test('в редакторе контакта выбирают готовый уровень по его постоянному идентификатору', () => {
   const markup = editor({ ...item, customer_contacts: [first, second].map(c => ({ ...c, level_id: 'site' })) });
   assert.equal((markup.match(/<select[^>]*data-contact-field="level_id"/g) || []).length, 2);

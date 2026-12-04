@@ -2,7 +2,7 @@ import { normalizeContactPhone } from '../shared/phone.js';
 import { canEditField } from '../shared/access-policy.js';
 export const objectEditSectionFields = Object.freeze({
   information: Object.freeze(['official_name', 'name', 'contractor_name', 'description']),
-  contacts: Object.freeze(['contact_name', 'contact_phone', 'customer_contacts', 'contact_details']),
+  contacts: Object.freeze(['contact_name', 'contact_phone', 'customer_contacts', 'contact_details', 'contact_internal_notes']),
   contract: Object.freeze(['contract_number', 'contract_attachment', 'contract_concluded', 'work_without_contract', 'contract_details']),
   location: Object.freeze(['address', 'latitude', 'longitude', 'radius', 'address_verified']),
   payment: Object.freeze(['customer_inn', 'customer_kpp', 'customer_bank_name', 'customer_bank_bik', 'customer_bank_account', 'customer_correspondent_account', 'price_details']),
@@ -42,6 +42,7 @@ function contactMetadata({ level_id, level, level_name, call_note }) {
 }
 
 export function sameObjectValue(field, left, right) {
+  if (field === 'contact_internal_notes') return JSON.stringify(canonical(left || {})) === JSON.stringify(canonical(right || {}));
   if (field === 'contact_phone') return phone(left) === phone(right);
   if (['latitude', 'longitude', 'radius', 'version'].includes(field)) return (left === '' || left == null ? null : Number(left)) === (right === '' || right == null ? null : Number(right));
   if (['address_verified', 'contract_concluded', 'work_without_contract'].includes(field)) return Boolean(Number(left)) === Boolean(Number(right));
@@ -66,6 +67,29 @@ export function sameObjectValue(field, left, right) {
     return JSON.stringify(normalized(left)) === JSON.stringify(normalized(right));
   }
   return text(left) === text(right);
+}
+
+export function rebaseContactNotes(original, draft, latest, contacts) {
+  const contactIds = new Set(contacts.map(contact => contact.id));
+  const previousNotes = new Map(Object.entries(original || {}));
+  const editedNotes = new Map(Object.entries(draft || {}));
+  const notes = new Map(Object.entries(latest || {}).filter(([id]) => contactIds.has(id)));
+  const conflicts = new Map();
+  let removedContact = false;
+  for (const id of new Set([...previousNotes.keys(), ...editedNotes.keys()])) {
+    const previous = previousNotes.get(id) || '';
+    const edited = editedNotes.get(id) || '';
+    const saved = notes.get(id) || '';
+    if (edited === previous || edited === saved) continue;
+    if (!contactIds.has(id)) {
+      removedContact = true;
+      continue;
+    }
+    if (previous !== saved) conflicts.set(id, saved);
+    if (edited) notes.set(id, edited);
+    else notes.delete(id);
+  }
+  return { notes: Object.fromEntries(notes), conflicts: Object.fromEntries(conflicts), removedContact };
 }
 
 
@@ -169,6 +193,23 @@ export function objectInput(form, base = {}) {
     input.document_requirements = documentOperationInput(form, base.document_requirements);
   }
   const section = form.dataset?.objectSection;
+  if (section === 'contacts') {
+    const controls = [...form.querySelectorAll('[data-contact-internal-note]')];
+    if (controls.length) {
+      const notes = new Map(Object.entries(base.contact_internal_notes || {}));
+      const currentIds = input.customer_contacts && new Set(input.customer_contacts.map(contact => contact.id));
+      if (currentIds) {
+        for (const id of notes.keys()) if (!currentIds.has(id)) notes.delete(id);
+      }
+      for (const control of controls) {
+        const id = control.dataset.contactInternalNote;
+        const value = text(control.value);
+        if (!value) notes.delete(id);
+        else if (!currentIds || currentIds.has(id) || value !== base.contact_internal_notes?.[id]) notes.set(id, value);
+      }
+      input.contact_internal_notes = Object.fromEntries(notes);
+    }
+  }
   if (base.id && section) {
     const fields = objectEditSectionFields[section] || [];
     return Object.fromEntries(Object.entries(input).filter(([key]) => key === 'version' || fields.includes(key)));

@@ -298,21 +298,44 @@ export function listWarehouseItemsForEmployee(db, employeeId) {
     WHERE p.employee_id=? ORDER BY i.name,i.id`).all(id(employeeId, 'Сотрудник'));
 }
 
-export async function objectWarehouseSummary(db, objectId, includeBalances) {
-  const key = id(objectId, 'Объект');
-  const object = await db.prepare('SELECT id FROM work_objects WHERE id=?').get(key);
-  if (!object) fail(404, 'Объект не найден.');
-  const equipment = await db.prepare(`SELECT DISTINCT e.id,COALESCE(e.name,i.work_details->>'equipment_name','Машина по отчёту') AS name,
-      e.equipment_type,e.inventory_number,i.work_details->>'equipment_serial' AS serial_number
+async function objectReportEquipment(db, objectId, includeWorkEquipment) {
+  const works = includeWorkEquipment ? 'array_agg(DISTINCT i.work_name)' : 'ARRAY[]::text[]';
+  const rows = await db.prepare(`SELECT e.id,
+      COALESCE(NULLIF(i.work_details->>'equipment_name',''),e.name,'Машина по отчёту') AS name,
+      e.equipment_type,e.inventory_number,NULLIF(i.work_details->>'equipment_serial','') AS serial_number,
+      ${works} AS work_names
     FROM work_day_reports r LEFT JOIN work_day_arrivals v ON v.id=r.visit_id
     LEFT JOIN work_day_assignments a ON a.id=r.assignment_id JOIN work_report_items i ON i.report_id=r.id
     LEFT JOIN work_equipment e ON e.id::text=i.work_details->>'equipment_id'
-    WHERE COALESCE(v.object_id,a.object_id)=? AND NULLIF(i.work_details->>'equipment_serial','') IS NOT NULL
-    ORDER BY name,e.id,serial_number`).all(key);
-  const legacy_equipment = await db.prepare(`SELECT e.id,e.name,e.equipment_type,e.inventory_number,e.serial_number
+    WHERE COALESCE(v.object_id,a.object_id)=? AND (? OR NULLIF(i.work_details->>'equipment_serial','') IS NOT NULL)
+    GROUP BY 1,2,3,4,5 ORDER BY name,e.id,serial_number`).all(objectId,includeWorkEquipment);
+  const equipment = [];
+  const byWork = new Map();
+  for (const { work_names, ...machine } of rows) {
+    if (machine.serial_number) equipment.push(machine);
+    for (const work of work_names) {
+      if (!byWork.has(work)) byWork.set(work,[]);
+      if (machine.serial_number) {
+        const { id, name, inventory_number, serial_number } = machine;
+        byWork.get(work).push({ id, name, inventory_number, serial_number });
+      }
+    }
+  }
+  if (!includeWorkEquipment) return { equipment };
+  const work_equipment = Array.from(byWork, ([work_name, equipment]) => ({work_name,equipment}));
+  work_equipment.sort((a,b) => a.work_name.localeCompare(b.work_name,'ru'));
+  return { equipment, work_equipment };
+}
+
+export async function objectWarehouseSummary(db, objectId, includeBalances, { includeWorkEquipment = false, includeLegacyEquipment = true } = {}) {
+  const key = id(objectId, 'Объект');
+  const object = await db.prepare('SELECT id FROM work_objects WHERE id=?').get(key);
+  if (!object) fail(404, 'Объект не найден.');
+  const summary = await objectReportEquipment(db,key,includeWorkEquipment);
+  if (includeLegacyEquipment) summary.legacy_equipment = await db.prepare(`SELECT e.id,e.name,e.equipment_type,e.inventory_number,e.serial_number
     FROM warehouse_places p JOIN work_equipment e ON e.warehouse_place_id=p.id
     WHERE p.object_id=? ORDER BY e.name,e.id`).all(key);
-  if (!includeBalances) return { equipment, legacy_equipment };
+  if (!includeBalances) return summary;
   const balances = db.prepare(`SELECT i.name,i.unit,b.quantity,b.minimum,NULL::text AS shortage
     FROM warehouse_places p JOIN warehouse_balances b ON b.place_id=p.id JOIN warehouse_items i ON i.id=b.item_id
     WHERE p.object_id=? ORDER BY i.name,i.id`).all(key);
@@ -323,7 +346,7 @@ export async function objectWarehouseSummary(db, objectId, includeBalances) {
     WHERE m.type='report_consumption' AND COALESCE(m.object_id,v.object_id,a.object_id,p.object_id)=?
     GROUP BY i.id ORDER BY i.name,i.id`).all(key);
   const [stock, consumptions] = await Promise.all([balances, spent]);
-  return { equipment, legacy_equipment, balances:stock, consumptions };
+  return { ...summary, balances:stock, consumptions };
 }
 
 export function normalizeConsumptions(input) {

@@ -139,6 +139,7 @@ export function createEmployeeCabinet(loginView, logoutToLogin, loadManager) {
         api,
         apiRoot,
         getToken: () => auth.token,
+        permissions: auth.user.permissions,
       });
     }
   }

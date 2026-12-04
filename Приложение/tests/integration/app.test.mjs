@@ -124,7 +124,7 @@ test('рабочий контур: вход, права и основные ре
     const objectStockPath = `/api/manager/objects/${object.data.id}/warehouse`;
     assert.equal((await request(objectStockPath)).status, 401);
     assert.equal((await request(objectStockPath, undefined, passwordChanged.data.token)).status, 403);
-    assert.deepEqual(await request(objectStockPath, undefined, login.data.token), {status:200,data:{equipment:[],legacy_equipment:[],balances:[],consumptions:[]}});
+    assert.deepEqual(await request(objectStockPath, undefined, login.data.token), {status:200,data:{equipment:[],legacy_equipment:[],balances:[],consumptions:[],work_equipment:[]}});
     const nextObject = await request('/api/manager/objects', { name:'Соседний складской объект' }, login.data.token);
     assert.equal(nextObject.status,201);
     const {data:placesData} = await request('/api/manager/equipment/places',undefined,login.data.token);
@@ -148,13 +148,18 @@ test('рабочий контур: вход, права и основные ре
     assert.deepEqual(stock.data.balances,[]);
     assert.equal((await request('/api/manager/objects/99999/warehouse',undefined,login.data.token)).status,404);
     const updateAccess = (sql,...params) => app.db.prepare(sql).run(...params);
+    await updateAccess("INSERT INTO user_permissions(user_id,permission) VALUES (?,'view_work_reports')",resetUser.lastInsertRowid);
+    assert.deepEqual(await request(objectStockPath,undefined,passwordChanged.data.token), {status:200,data:{equipment:[],work_equipment:[]}});
+    await updateAccess("DELETE FROM user_permissions WHERE user_id=? AND permission='view_work_reports'",resetUser.lastInsertRowid);
     await updateAccess("INSERT INTO user_permissions(user_id,permission) VALUES (?,'manage_equipment')",resetUser.lastInsertRowid);
     assert.deepEqual((await request(objectStockPath,undefined,passwordChanged.data.token)).data,{ equipment:stock.data.equipment,legacy_equipment:stock.data.legacy_equipment });
     await updateAccess("DELETE FROM user_permissions WHERE user_id=? AND permission='view_objects'",resetUser.lastInsertRowid);
     await updateAccess("INSERT INTO user_permissions(user_id,permission) VALUES (?,'view_warehouse')",resetUser.lastInsertRowid);
     assert.equal((await request(objectStockPath,undefined,passwordChanged.data.token)).status,403);
     await updateAccess("INSERT INTO user_permissions(user_id,permission) VALUES (?,'view_objects')",resetUser.lastInsertRowid);
-    assert.deepEqual((await request(objectStockPath,undefined,passwordChanged.data.token)).data,stock.data);
+    assert.deepEqual((await request(objectStockPath,undefined,passwordChanged.data.token)).data,{
+      equipment:stock.data.equipment,legacy_equipment:stock.data.legacy_equipment,balances:stock.data.balances,consumptions:stock.data.consumptions,
+    });
     assert.equal((await moveUnit(base)).status,200);
     assert.deepEqual((await request(objectStockPath,undefined,login.data.token)).data.equipment,[]);
     const neighborStock = await request(`/api/manager/objects/${nextObject.data.id}/warehouse`,undefined,login.data.token);

@@ -39,7 +39,8 @@ test('миграция удаляет период из сохранённых �
     await db.exec("INSERT INTO work_objects(name, created_at, updated_at) VALUES ('Заявка', 'before', 'before')");
     const objects = () => db.prepare('SELECT * FROM work_objects ORDER BY id').all();
     const [changed, ...others] = await objects();
-    const expected = [{ ...changed, document_requirements: [second, first], production_snapshot: { ...snapshot, document_requirements: [first, second] } }, ...others];
+    const expected = [{ ...changed, document_requirements: [second, first], production_snapshot: { ...snapshot, document_requirements: [first, second] } }, ...others]
+      .map(row => ({ ...row, contact_internal_notes: {} }));
     await migrateDatabase(db);
     assert.deepEqual(await objects(), expected);
     await migrateDatabase(db);

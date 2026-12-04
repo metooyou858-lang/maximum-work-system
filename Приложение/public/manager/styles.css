@@ -410,6 +410,7 @@ body:has(.employee-home), .login.cabinet-signin { background: #eceff0; }
 .object-card-header { margin-bottom: 18px; }
 .object-title-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .object-title-row > div { min-width: 0; }
+.object-supply-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .object-title-identity { display: flex; align-items: center; gap: 14px; }
 .object-title-identity > div { min-width: 0; }
 .object-name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
@@ -448,7 +449,7 @@ body:has(.employee-home), .login.cabinet-signin { background: #eceff0; }
 .object-page button.object-metric { padding: 15px 17px 14px; border-radius: 16px; text-align: start; }
 .object-metric-detail { display: block; margin: 5px 0 0; color: var(--object-muted); font-size: 12px; }
 .object-metric-availability { display: block; margin-top: 9px; color: var(--object-muted); font-size: 11px; }
-.object-metric[data-object-warehouse] .object-metric-availability { color: #205c55; font-weight: 750; }
+.object-metric:is([data-object-warehouse], [data-object-participants]) .object-metric-availability { color: #205c55; font-weight: 750; }
 .object-overview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 22px 0 16px; padding: 0 2px 12px; border-bottom: 1px solid var(--object-line); }
 .object-overview-heading span { font-size: 12px; color: var(--object-muted); }
 .object-overview-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -1401,10 +1402,15 @@ body:has(.warehouse-dialog[open]) { padding-right: var(--warehouse-scrollbar, 0p
 }
 .warehouse-detail-body { grid-template-columns: minmax(0, 1fr); align-content: start; flex: 1 1 auto; }
 :is(.object-warehouse-dialog, .object-reports-dialog) .warehouse-detail-body { gap: 18px; }
-.object-warehouse-dialog [data-object-supply]:not(:empty) + [data-object-warehouse-state]:not(:empty) {
-  border-top: 1px solid var(--warehouse-line);
-  padding-top: 16px;
-}
+.object-participants-list { margin: 0; padding: 0; list-style: none; }
+.object-participants-list > li { border-top: 1px solid var(--warehouse-line); overflow-wrap: anywhere; }
+.object-participants-list summary, .object-participant-heading { padding: 12px 4px; }
+.object-participants-list summary { cursor: pointer; }
+.object-participants-list summary:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.object-participant-date, .object-participant-status { color: var(--warehouse-muted); }
+.object-participant-status { margin-inline-start: 8px; font-size: 13px; }
+.object-participant-kit { padding: 0 4px 12px 20px; }
+.object-participant-kit h3, .object-work-equipment h4 { margin: 10px 0 4px; font-size: 14px; overflow-wrap: anywhere; }
 .object-report { min-width: 0; overflow-wrap: anywhere; }
 .object-report + .object-report { border-top: 1px solid var(--warehouse-line); padding-top: 16px; }
 .object-report header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
@@ -1431,11 +1437,8 @@ body:has(.warehouse-dialog[open]) { padding-right: var(--warehouse-scrollbar, 0p
 .object-warehouse-list dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
 .object-warehouse-list dt { font-size: 11px; }
 .object-warehouse-list dd { margin: 0; font-weight: 650; }
-.object-warehouse-shortage { grid-column: 2; }
-.object-warehouse-dialog [data-object-warehouse-retry] { margin: 8px 0 4px; }
 @media (max-width: 480px) {
   .object-warehouse-list li { grid-template-columns: minmax(0, 1fr); }
-  .object-warehouse-shortage { grid-column: 1; }
 }
 .warehouse-dialog .object-edit-header {
   border-bottom: 1px solid var(--warehouse-line);

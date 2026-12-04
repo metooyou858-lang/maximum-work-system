@@ -8,6 +8,8 @@ import { fixture } from './work-cabinet-fixture.mjs';
 const submissionPermissions = ['employee_cabinet', 'submit_object_documents'];
 const tasksPath = '/api/employee/document-tasks';
 const assigneesPath = '/api/manager/object-document-assignees';
+const submittedPath = '/api/manager/submitted-documents';
+const downloadPermission = 'download_object_documents';
 const objectPath = id => '/api/manager/objects/' + id;
 const filePath = id => '/api/object-document-files/' + id;
 const readyPlace = { address: 'Учебное место', latitude: 43.1, longitude: 131.9, radius: 200, address_verified: true };
@@ -174,8 +176,8 @@ test('ответственный прикрепляет файл к прежне
       assert.equal(savedDated[key], value, key);
       assert.equal(Object.hasOwn(savedUndated, key), false, key);
     }
-    assert.deepEqual(savedDated.signed_file, datedUpload.signed_file);
-    assert.deepEqual(savedUndated.signed_file, undatedUpload.signed_file);
+    assert.deepEqual(datedUpload.signed_file, { name: savedDated.signed_file.name });
+    assert.deepEqual(undatedUpload.signed_file, { name: savedUndated.signed_file.name });
     assert.deepEqual(new Map((await tasks(worker.token, object.id)).map(row => [row.id, row.can_submit])),
       new Map([['dated', false], ['undated', false], ['closed', true]]));
     assert.equal(saved.version, physical.version + 2);
@@ -365,8 +367,8 @@ test('отозванное назначение сохраняется при п
   assert.equal(reassigned.document_requirements.find(row => row.id === 'unknown').responsible_employee_id, replacement.employeeId);
 }));
 
-test('отзыв права сдачи скрывает ожидающие документы и сохраняет доступ к своим готовым файлам', async () => fixture(async context => {
-  const { app, request, requestRaw, owner, actor, create } = context;
+test('отзыв права сдачи скрывает поручения и объекты, доступные только по документам', async () => fixture(async context => {
+  const { app, request, owner, actor, create } = context;
   const { get, release, stage, tasks, complete } = cabinet(context);
   const worker = await actor('documents.revoked', submissionPermissions);
   const document = id => requirement(id, { responsible_employee_id: worker.employeeId });
@@ -378,21 +380,19 @@ test('отзыв права сдачи скрывает ожидающие до�
   await app.db.prepare("UPDATE work_objects SET document_requirements=jsonb_set(document_requirements,'{1,status}',to_jsonb(?::text)) WHERE id=?")
     .run('done', pendingOnly.id);
   assert.ok((await tasks(worker.token, pendingOnly.id)).find(row => row.id === 'legacy')?.can_submit);
-  const { signed_file } = await expectStatus(complete(mixed, 'ready', worker.token), 200);
+  await expectStatus(complete(mixed, 'ready', worker.token), 200);
   const before = await get(mixed.id);
+  const { signed_file } = before.document_requirements.find(row => row.id === 'ready');
   assert.deepEqual((await tasks(worker.token)).map(row => row.id).sort(), ['pending', 'waiting']);
 
   await expectStatus(request(`/api/manager/settings/access/${worker.employeeId}`, { permissions: ['employee_cabinet'] }, owner, 'PUT'), 200);
   assert.deepEqual(await tasks(worker.token), []);
   assert.deepEqual(await tasks(worker.token, pendingOnly.id), []);
   assert.deepEqual(await expectStatus(request(assigneesPath, undefined, owner), 200), []);
-  const history = await tasks(worker.token, mixed.id);
-  assert.deepEqual(history.map(row => [row.id, row.can_submit, row.signed_file]), [['ready', false, signed_file]]);
+  assert.deepEqual(await tasks(worker.token, mixed.id), []);
   const sites = await expectStatus(request('/api/employee/objects', undefined, worker.token), 200);
-  assert.deepEqual(sites.items.map(row => row.id), [mixed.id]);
-  const download = await requestRaw(filePath(signed_file.id), worker.token);
-  assert.equal(download.status, 200);
-  assert.deepEqual(Buffer.from(await download.arrayBuffer()), Buffer.from(pdf.data_base64, 'base64'));
+  assert.deepEqual(sites.items, []);
+  await expectStatus(request(filePath(signed_file.id), undefined, worker.token), 403);
   await expectStatus(complete(mixed, 'pending', worker.token), 403);
   await expectStatus(complete(pendingOnly, 'legacy', worker.token), 403);
   const after = await get(mixed.id);
@@ -402,6 +402,78 @@ test('отзыв права сдачи скрывает ожидающие до�
   assert.deepEqual(after.history, before.history);
   await expectStatus(request(`/api/manager/settings/access/${worker.employeeId}`, { permissions: submissionPermissions }, owner, 'PUT'), 200);
   assert.deepEqual((await tasks(worker.token)).map(row => row.id).sort(), ['pending', 'waiting']);
+}));
+
+test('карточка выдаёт сданные обязательные файлы одного объекта при наличии обоих прав', async () => fixture(async context => {
+  const { app, request, requestRaw, actor, owner, create } = context;
+  const { get, release, stage, close, tasks, complete } = cabinet(context);
+  await expectStatus(request(submittedPath), 401);
+  const worker = await actor('registry.worker', submissionPermissions);
+  const contractReader = await actor('registry.contract', ['view_objects', 'view_object_contract']);
+  const downloader = await actor('registry.reader', ['view_objects', downloadPermission]);
+  const downloadOnly = await actor('registry.download-only', [downloadPermission]);
+  const viewOnly = await actor('registry.view-only', ['view_objects']);
+  const assigned = requirement('act', { responsible_employee_id: worker.employeeId });
+  const physical = async (name, documents) => stage(await release(await create({
+    ...readyPlace, name, work_without_contract: true, contract_details: 'Сведения о договоре', document_requirements: documents,
+  })), 'work_completed');
+  const finished = await physical('А — закрытый объект', [assigned]);
+  await expectStatus(complete(finished, 'act', worker.token), 200);
+  const closed = await expectStatus(close(await get(finished.id)), 200);
+  const open = await physical('Б — открытый объект', [assigned, requirement('pending'),
+    requirement('waived', { applicability: 'not_required' }), requirement('historic')]);
+  await expectStatus(complete(open, 'act', worker.token), 200);
+  const saved = await get(open.id);
+  await app.db.prepare("UPDATE work_objects SET document_requirements=jsonb_set(document_requirements,'{3,status}',to_jsonb(?::text)) WHERE id=?")
+    .run('done', open.id);
+  const inconsistentIds = [];
+  for (const requirementId of ['pending', 'waived', 'orphan']) {
+    const fileId = randomUUID();
+    await app.db.prepare('INSERT INTO object_document_files(id,object_id,requirement_id,name,mime,bytes) VALUES(?,?,?,?,?,?)')
+      .run(fileId, open.id, requirementId, pdf.name, pdf.mime, Buffer.from(pdf.data_base64, 'base64'));
+    inconsistentIds.push(fileId);
+  }
+  // A historic waived position may retain its old completion mark.
+  await app.db.prepare("UPDATE work_objects SET document_requirements=jsonb_set(document_requirements,'{2,status}',to_jsonb(?::text)) WHERE id=?")
+    .run('done', open.id);
+  const entry = object => ({ object_id: object.id, object_name: object.name, title: assigned.title,
+    signed_file: object.document_requirements.find(row => row.id === 'act').signed_file });
+  const closedFile = entry(closed);
+  const openFile = entry(saved);
+  const scoped = (id, token) => request(`${submittedPath}?object_id=${id}`, undefined, token);
+  const path = filePath(closedFile.signed_file.id);
+  await expectStatus(request(submittedPath, undefined, downloader.token), 400);
+  for (const token of [worker.token, contractReader.token, viewOnly.token, downloadOnly.token]) {
+    await expectStatus(scoped(closed.id, token), 403);
+    assert.equal((await requestRaw(path, token)).status, 403);
+  }
+  for (const token of [downloader.token,
+    (await actor('registry.stock', ['view_objects', 'manage_warehouse', downloadPermission])).token,
+    (await actor('registry.organizer', ['view_objects', 'manage_supply_requests', downloadPermission])).token]) {
+    assert.deepEqual(await expectStatus(scoped(closed.id, token), 200), [closedFile]);
+    const download = await requestRaw(path, token);
+    assert.equal(download.status, 200);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), Buffer.from(pdf.data_base64, 'base64'));
+  }
+  assert.deepEqual(await expectStatus(scoped(open.id, downloader.token), 200), [openFile]);
+  assert.deepEqual(await expectStatus(scoped('9223372036854775807', downloader.token), 200), []);
+  await expectStatus(scoped('bad', downloader.token), 400);
+  for (const fileId of inconsistentIds) await expectStatus(request(filePath(fileId), undefined, downloader.token), 404);
+  await expectStatus(request(objectPath(open.id), undefined, downloadOnly.token), 403);
+  const card = await expectStatus(request(objectPath(open.id), undefined, downloader.token), 200);
+  assert.equal(Object.hasOwn(card, 'contract_details'), false);
+  await expectStatus(complete(open, 'pending', downloader.token), 403);
+  const accessPath = id => `/api/manager/settings/access/${id}`;
+  await expectStatus(request(accessPath(worker.employeeId), { permissions: [...submissionPermissions, 'view_objects', downloadPermission] }, owner, 'PUT'), 200);
+  assert.deepEqual((await tasks(worker.token, closed.id))[0].signed_file, closedFile.signed_file);
+  await expectStatus(request(accessPath(worker.employeeId), { permissions: [...submissionPermissions, 'view_objects'] }, owner, 'PUT'), 200);
+  assert.deepEqual((await tasks(worker.token, closed.id))[0].signed_file, { name: pdf.name });
+  await expectStatus(scoped(closed.id, worker.token), 403);
+  await expectStatus(request(path, undefined, worker.token), 403);
+  // Model an existing session whose remaining legacy grant lacks its base permission.
+  await app.db.prepare('DELETE FROM user_permissions WHERE user_id=? AND permission=?').run(downloader.userId, 'view_objects');
+  await expectStatus(scoped(closed.id, downloader.token), 403);
+  await expectStatus(request(path, undefined, downloader.token), 403);
 }));
 
 test('явно выданное право сдачи разрешает назначение до первой активации и последующую передачу', async () => fixture(async context => {
@@ -498,26 +570,26 @@ test('конкурирующие файлы и повтор загрузки ф�
     const [ownTask] = await tasks(worker.token, object.id);
     assert.equal(ownTask.id, document.id);
     assert.equal(ownTask.can_submit, false);
-    assert.deepEqual(ownTask.signed_file, record.signed_file);
+    assert.deepEqual(ownTask.signed_file, { name: record.signed_file.name });
     assert.deepEqual(await context.app.db.prepare('SELECT id FROM object_document_files WHERE object_id=?').all(object.id),
       [{ id: record.signed_file.id }]);
 
     const otherEmployee = await actor('documents.other', ['employee_cabinet']);
     const path = filePath(record.signed_file.id);
-    for (const [token, expectedStatus] of [[undefined, 401], [otherEmployee.token, 404], [historyOnly.token, 403]]) {
+    for (const [token, expectedStatus] of [[undefined, 401], [otherEmployee.token, 403], [historyOnly.token, 403],
+      [worker.token, 403], [reader.token, 403]]) {
       const download = await requestRaw(path, token);
       assert.equal(download.status, expectedStatus);
       await download.body.cancel();
     }
-    for (const token of [worker.token, reader.token]) {
-      const download = await requestRaw(path, token);
-      assert.equal(download.status, 200);
-      assert.equal(download.headers.get('content-type'), 'application/pdf');
-      assert.equal(download.headers.get('cache-control'), 'no-store');
-      assert.equal(download.headers.get('x-content-type-options'), 'nosniff');
-      assert.match(download.headers.get('content-disposition'), /^attachment;/);
-      assert.deepEqual(Buffer.from(await download.arrayBuffer()), Buffer.from(winner.data_base64, 'base64'));
-    }
+    const downloader = await actor('documents.file-reader', ['view_objects', downloadPermission]);
+    const download = await requestRaw(path, downloader.token);
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get('content-type'), 'application/pdf');
+    assert.equal(download.headers.get('cache-control'), 'no-store');
+    assert.equal(download.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(download.headers.get('content-disposition'), /^attachment;/);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), Buffer.from(winner.data_base64, 'base64'));
     const restricted = await expectStatus(request(objectPath(object.id), undefined, historyOnly.token), 200);
     assert.ok(Array.isArray(restricted.history));
     assert.equal(Object.hasOwn(restricted, 'document_requirements'), false);
@@ -571,8 +643,8 @@ test('возобновление скрывает открытое поруче�
     const closed = await expectStatus(close(await get(object.id)), 200);
     assert.ok(closed.closed_at);
     assert.deepEqual(await tasks(worker.token), []);
-    assert.deepEqual(new Map((await tasks(worker.token, object.id)).map(row => [row.id, [row.can_submit, row.signed_file.id]])),
-      new Map(closed.document_requirements.map(row => [row.id, [false, row.signed_file.id]])));
+    assert.deepEqual(new Map((await tasks(worker.token, object.id)).map(row => [row.id, [row.can_submit, row.signed_file]])),
+      new Map(closed.document_requirements.map(row => [row.id, [false, { name: row.signed_file.name }]])));
     await expectStatus(complete(closed, 'ks', worker.token), 409);
     assert.equal((await get(object.id)).version, closed.version);
   });

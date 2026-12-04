@@ -1,7 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { objectInput, sameObjectValue, canEditObjectDraftField, rebaseDocumentAction } from '../../public/manager/objects/object-form.js';
+import { objectInput, sameObjectValue, canEditObjectDraftField, rebaseContactNotes, rebaseDocumentAction } from '../../public/manager/objects/object-form.js';
 import { objectValues } from '../../src/server/objects/objects.mjs';
+
+test('при обновлении версии черновик пометки оставляет соседние правки и показывает только совпавший конфликт', () => {
+  const before = { a: 'Первая', b: 'Вторая', c: 'Третья' };
+  const draft = { a: 'Моя', b: 'Вторая' };
+  const latest = { a: 'Коллега', b: 'Обновлено', c: 'Третья', d: 'Новая' };
+  const contacts = ['a', 'b', 'c', 'd'].map(id => ({ id }));
+  assert.deepEqual(rebaseContactNotes(before, draft, latest, contacts), {
+    notes: { a: 'Моя', b: 'Обновлено', d: 'Новая' },
+    conflicts: { a: 'Коллега' },
+    removedContact: false,
+  });
+});
+
+test('при удалении контакта коллегой форма отмечает недоступную правку и сохраняет черновик другого контакта', () => {
+  assert.deepEqual(rebaseContactNotes({ a: 'Прежняя' }, { a: 'Моя правка', b: 'Новая' }, {}, [{ id: 'b' }]), {
+    notes: { b: 'Новая' }, conflicts: {}, removedContact: true,
+  });
+});
+
+test('форма пометок сохраняет правки по id и очищает пустой текст, не отправляя контакты', t => {
+  t.mock.method(globalThis, 'FormData', function () { return new Map([['version', '4']]); });
+  const form = {
+    dataset: { objectSection: 'contacts' },
+    querySelector: () => null,
+    querySelectorAll: selector => selector === '[data-contact-internal-note]' ? [
+      { dataset: { contactInternalNote: 'b' }, value: ' Исправлено ' },
+      { dataset: { contactInternalNote: 'a' }, value: '  ' },
+    ] : [],
+  };
+  const base = { id: 7, contact_internal_notes: { a: 'Было', b: 'Второй', c: 'Третий' } };
+  assert.deepEqual(objectInput(form, base), { version: 4, contact_internal_notes: { b: 'Исправлено', c: 'Третий' } });
+  assert.equal(sameObjectValue('contact_internal_notes', { a: 'Было' }, { a: 'Стало' }), false);
+  assert.ok(sameObjectValue('contact_internal_notes', { a: '1', b: '2' }, { b: '2', a: '1' }));
+  assert.deepEqual(objectInput({ ...form, querySelectorAll: () => [] }, base), { version: 4 });
+});
 
 test('перенос адресной правки сохраняет свежие соседние строки и выявляет конфликт конкретного поля', () => {
   const act = {id:'A', status:'pending',note:'Было',due_date:'2026-12-05'};

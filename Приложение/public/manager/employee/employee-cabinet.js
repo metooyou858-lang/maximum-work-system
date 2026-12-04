@@ -1,6 +1,6 @@
 import { escapeHtml } from '../shared/html.js';
 import { maskContactPhone } from '../shared/phone.js';
-import { canSubmitObjectDocuments } from '../shared/access-policy.js';
+import { canDownloadObjectDocuments, canSubmitObjectDocuments } from '../shared/access-policy.js';
 import { bindDocumentSubmissions, signedFileControl, submissionControl } from '../shared/document-submission.js';
 
 const tabs = [
@@ -320,25 +320,27 @@ function journalSection(title, body, link = '') {
   return `<section class="ec-section ec-journal"><div class="ec-section-head"><h2>${title}</h2>${link}</div>${body}</section>`;
 }
 
-function documentTaskRow(task, onObject) {
+function documentTaskRow(task, onObject, {permissions = []} = {}) {
   const date = dateLabel(task.due_date);
   const objectLink = !onObject && validId(task.object_id)
     ? `<a href="#employee/objects/${task.object_id}">${escapeHtml(task.object_name)}</a>` : '';
   const state = task.status === 'done' ? 'Сдан' : task.can_submit ? 'К сдаче' : 'Ожидает сдачи';
-  const missing = task.status === 'done' && !task.signed_file ? '<span>Файл не прикреплён</span>' : '';
-  const action = task.can_submit ? submissionControl(task.object_id, task.id) : signedFileControl(task.signed_file);
+  const download = canDownloadObjectDocuments(permissions) ? signedFileControl(task.signed_file) : '';
+  const receipt = task.status === 'done' && !download
+    ? `<span>${task.signed_file ? escapeHtml(task.signed_file.name || 'Файл сохранён') : 'Файл не прикреплён'}</span>` : '';
+  const action = task.can_submit ? submissionControl(task.object_id, task.id) : download;
   return `<li class="ec-row ec-document-task"><div class="ec-row-text">
     <strong>${escapeHtml(task.title)}</strong>${objectLink}
-    <span>${date ? `Сдать до ${date}` : 'Срок не указан'}</span><span>${state}</span>${missing}
+    <span>${date ? `Сдать до ${date}` : 'Срок не указан'}</span><span>${state}</span>${receipt}
   </div>${action}</li>`;
 }
 
-export function documentTasksContent(tasks, loadError = false, onObject = false) {
+export function documentTasksContent(tasks, loadError = false, onObject = false, options = {}) {
   if (loadError) return `<p role="alert">Не удалось загрузить список документов.</p>
     <button type="button" class="ec-secondary" data-document-tasks-retry>Повторить загрузку</button>`;
   if (!tasks) return '<p class="ec-muted" role="status">Загрузка поручений…</p>';
   if (!tasks.length) return '<p class="ec-muted">Поручений по документам нет.</p>';
-  return `<ul class="ec-list">${tasks.map(task => documentTaskRow(task,onObject)).join('')}</ul>`;
+  return `<ul class="ec-list">${tasks.map(task => documentTaskRow(task,onObject,options)).join('')}</ul>`;
 }
 
 export function documentTasksPanel(permissions = [], objectId = '') {
@@ -346,7 +348,7 @@ export function documentTasksPanel(permissions = [], objectId = '') {
   const title = objectId ? 'Мои документы по объекту' : 'Поручения по документам';
   return `<section class="ec-section ec-journal" data-document-tasks="${escapeHtml(objectId)}" aria-labelledby="ec-document-tasks-title">
     <header class="ec-section-head"><h2 id="ec-document-tasks-title" tabindex="-1">${title}</h2></header>
-    <div data-document-tasks-content>${documentTasksContent()}</div><p role="status" data-document-tasks-message></p>
+    <div data-document-tasks-content>${documentTasksContent()}</div><div role="status" data-document-tasks-message></div>
   </section>`;
 }
 
@@ -364,20 +366,24 @@ export function mountDocumentTasks(panel, options) {
       const tasks = await options.api(endpoint, undefined, 'GET');
       if (!panel.isConnected) return;
       if (!Array.isArray(tasks)) throw new Error('Некорректный список поручений');
-      panel.hidden = !tasks.length && !retryButton;
-      content.innerHTML = documentTasksContent(tasks,false,Boolean(objectId));
+      const visibleTasks = options.separateSubmittedFiles ? tasks.filter(task => !task.signed_file) : tasks;
+      panel.hidden = !visibleTasks.length && !retryButton;
+      content.innerHTML = documentTasksContent(visibleTasks,false,Boolean(objectId),options);
       bindDocumentSubmissions(content,{...options,onSubmitted(saved,control) {
         if (!panel.isConnected) return;
         const task = tasks.find(item => String(item.id) === control.dataset.requirementId && String(item.object_id) === control.dataset.documentSubmission);
         const row = control.closest('li');
-        if (objectId) {
-          row.insertAdjacentHTML('afterend',documentTaskRow({...task,can_submit:false,status:'done',signed_file:saved.signed_file},true));
+        if (objectId && !options.separateSubmittedFiles) {
+          row.insertAdjacentHTML('afterend',documentTaskRow({...task,can_submit:false,status:'done',signed_file:saved.signed_file},true,options));
           const replacement = row.nextElementSibling;
           bindDocumentSubmissions(replacement,options);
         }
         row.remove();
         if (!content.querySelector('li')) content.innerHTML = documentTasksContent([]);
-        message.textContent = `Документ «${task.title}» сдан.`;
+        const download = !objectId && canDownloadObjectDocuments(options.permissions) ? signedFileControl(saved.signed_file) : '';
+        message.innerHTML = `Документ «${escapeHtml(task.title)}» сдан.${download}`;
+        if (download) bindDocumentSubmissions(message,options);
+        options.onSubmitted?.();
         if (panel.ownerDocument.activeElement === panel.ownerDocument.body) heading.focus({preventScroll:true});
       }});
       if (retryButton) heading.focus();

@@ -812,70 +812,109 @@ const quantity = (value,unit='') => `<span class="warehouse-quantity">${qty(valu
 const rowActions = value => `<div class="warehouse-row-actions">${value}</div>`;
 const tag = (value,tone) => `<span class="warehouse-tag" data-tone="${tone}">${esc(value)}</span>`;
 
-function objectWarehouseSummary({equipment,balances,consumptions,legacy_equipment = []}) {
-  const group = (title, rows, empty, item) => `<section class="object-warehouse-section"><h3>${title}</h3>${rows.length
-    ? `<ul class="object-warehouse-list">${rows.map(item).join('')}</ul>` : `<p class="object-warehouse-empty">${empty}</p>`}</section>`;
-  const renderEquipment = unit => {
-    const numbers = cardFact('Инвентарный номер',esc(unit.inventory_number || 'Не указан'))
-      + (unit.serial_number ? cardFact('Серийный номер',esc(unit.serial_number)) : '');
-    return `<li><div><strong>${esc(unit.name)}</strong>${unit.equipment_type ? `<small>${esc(unit.equipment_type)}</small>` : ''}</div><dl>${numbers}</dl></li>`;
-  };
-  const units = group('Техника по выполненным работам',equipment,'Оборудования пока нет в работах этого объекта.',renderEquipment)
-    + (legacy_equipment.length ? group('Техника по прежнему учёту · Получатель не указан',legacy_equipment,'',renderEquipment) : '');
-  if (!balances) return units;
-  const used = group('Расход по отчётам',consumptions || [],'Проведённого расхода пока нет.',row =>
-    `<li><div><strong>${esc(row.name)}</strong></div><dl>${cardFact('Израсходовано',quantity(row.quantity,row.unit))}</dl></li>`);
-  return units + used + group('Прежние остатки · Получатель не указан',balances,'Расходников пока нет в прежнем учёте.',row => {
-    const counts = cardFact('Остаток',quantity(row.quantity,row.unit)) + cardFact('Прежний минимум',quantity(row.minimum,row.unit));
-    return `<li><div><strong>${esc(row.name)}</strong></div><dl>${counts}</dl></li>`;
-  });
+function objectSectionList(rows, render, empty) {
+  return rows.length
+    ? `<ul class="object-warehouse-list">${rows.map(render).join('')}</ul>`
+    : `<p class="object-warehouse-empty">${empty}</p>`;
 }
 
-function bindObjectWarehouse(root,{objectId,objectName,withStock,withSummary = true,onSupply,api}) {
-  const equipment = root.querySelector('[data-object-warehouse]');
+function materialRow(item) {
+  return `<li><strong>${esc(item.name)}</strong><span>${quantity(item.quantity, item.unit)}</span></li>`;
+}
+
+function equipmentRow(unit) {
+  const numbers = [
+    ['Инвентарный номер', unit.inventory_number],
+    ['Серийный номер', unit.serial_number],
+  ].filter(([, value]) => value);
+  if (!numbers.length && unit.id != null) numbers.push(['Номер в системе', unit.id]);
+  const identifiers = numbers.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('');
+  return `<li><div><strong>${esc(unit.name)}</strong>${unit.equipment_type ? `<small>${esc(unit.equipment_type)}</small>` : ''}</div>
+    <div>${identifiers ? `<dl>${identifiers}</dl>` : ''}${unit.in_transit ? '<small>В пути</small>' : ''}</div></li>`;
+}
+
+function objectWarehouseSummary({ equipment = [], consumptions, work_equipment }) {
+  const spent = Array.isArray(consumptions)
+    ? `<section class="object-warehouse-section"><h3>Израсходовано</h3>${objectSectionList(consumptions, materialRow, 'Проведённого расхода пока нет.')}</section>` : '';
+  const empty = 'Техника в отчётах пока не указана.';
+  let machines;
+  if (Array.isArray(work_equipment)) {
+    machines = work_equipment.map(work => `<section class="object-work-equipment"><h4>${esc(work.work_name)}</h4>
+      ${objectSectionList(work.equipment, equipmentRow, 'Техника не указана.')}</section>`).join('') || `<p class="object-warehouse-empty">${empty}</p>`;
+  } else {
+    machines = objectSectionList(equipment, equipmentRow, empty);
+  }
+  return spent + `<section class="object-warehouse-section"><h3>Чем работали</h3>${machines}</section>`;
+}
+
+const participantStates = { assigned: 'Назначен', arrived: 'Прибыл', departed: 'Убыл' };
+
+function objectParticipants({ date, employees }) {
+  const when = `<p class="object-participant-date">На <time datetime="${esc(date)}">${day(date)}</time></p>`;
+  if (!employees.length) return when + '<p class="object-warehouse-empty">На эту дату сотрудников нет.</p>';
+  const people = employees.map(person => {
+    const heading = `<strong>${esc(person.name)}</strong> <span class="object-participant-status">${esc(participantStates[person.status])}</span>`;
+    const items = Array.isArray(person.items)
+      ? `<h3>Расходники</h3>${objectSectionList(person.items, materialRow, 'За сотрудником нет расходников.')}` : '';
+    const equipment = Array.isArray(person.equipment)
+      ? `<h3>Оборудование</h3>${objectSectionList(person.equipment, equipmentRow, 'За сотрудником нет оборудования.')}` : '';
+    return `<li>${items || equipment
+      ? `<details><summary>${heading}</summary><div class="object-participant-kit">${items}${equipment}</div></details>`
+      : `<div class="object-participant-heading">${heading}</div>`}</li>`;
+  });
+  return when + `<ul class="object-participants-list">${people.join('')}</ul>`;
+}
+
+function bindObjectWarehouse(root, { objectId, objectName, onSupply, api }) {
+  const participants = root.querySelector('[data-object-participants]');
+  const expenses = root.querySelector('[data-object-warehouse]');
+  const requests = root.querySelector('[data-list-object-supply]');
   const create = root.querySelector('[data-create-object-supply]');
-  equipment?.addEventListener('click',open);
-  if (onSupply) create?.addEventListener('click',open);
-  function open(event) {
-    const trigger = event.currentTarget;
-    const createOnOpen = trigger === create;
+  participants?.addEventListener('click', () => open(participants, 'Сотрудники', 'participants', objectParticipants));
+  expenses?.addEventListener('click', () => open(expenses, 'Расходы по объекту', 'warehouse', objectWarehouseSummary));
+  if (onSupply) {
+    requests?.addEventListener('click', () => open(requests, 'Заявки на доставку'));
+    create?.addEventListener('click', () => open(create, 'Заявки на доставку'));
+  }
+
+  function open(trigger, title, endpoint, render) {
     if (root.querySelector('dialog[open]')) return;
     const dialog = document.createElement('dialog');
     dialog.className = 'object-edit-dialog warehouse-dialog object-warehouse-dialog';
-    dialog.setAttribute('aria-labelledby','object-warehouse-title');
-    dialog.innerHTML = warehousePopupHeader(withStock || onSupply ? 'Техника и расходники' : 'Техника на объекте',objectName,'object-warehouse-title')
-      + `<div class="object-edit-fields warehouse-detail-body">${onSupply ? '<div data-object-supply></div>' : ''}<div data-object-warehouse-state></div></div>`;
-    const state = dialog.querySelector('[data-object-warehouse-state]');
-    state.hidden = createOnOpen;
+    dialog.setAttribute('aria-labelledby', 'object-warehouse-title');
+    dialog.innerHTML = warehousePopupHeader(title, objectName, 'object-warehouse-title')
+      + `<div class="object-edit-fields warehouse-detail-body"><div ${endpoint ? 'data-object-warehouse-state' : 'data-object-supply'}></div></div>`;
+    const body = dialog.querySelector('.warehouse-detail-body > div');
     const heading = dialog.querySelector('h2');
-    const popup = warehousePopup(dialog,{canDismiss:() => !dialog.querySelector('[data-supply-saving]'), onDismiss:() => popup.close(() => {
-      dialog.remove();
-      if (trigger.isConnected) trigger.focus({preventScroll:true});
-    })});
+    const popup = warehousePopup(dialog, {
+      canDismiss: () => !dialog.querySelector('[data-supply-saving]'),
+      onDismiss: () => popup.close(() => {
+        dialog.remove();
+        if (trigger.isConnected) trigger.focus({ preventScroll: true });
+      }),
+    });
     async function load() {
-      state.innerHTML = '<p class="object-warehouse-empty" role="status">Загружаем складские данные…</p>';
+      heading.focus({ preventScroll: true });
+      body.innerHTML = '<p class="object-warehouse-empty" role="status">Загружаем данные…</p>';
       try {
-        const data = await api(`/api/manager/objects/${encodeURIComponent(objectId)}/warehouse`,undefined,'GET');
-        if (dialog.isConnected && !popup.closing) state.innerHTML = objectWarehouseSummary(data);
+        const data = await api(`/api/manager/objects/${encodeURIComponent(objectId)}/${endpoint}`, undefined, 'GET');
+        if (dialog.isConnected && !popup.closing) body.innerHTML = render(data);
       } catch (error) {
         if (!dialog.isConnected || popup.closing) return;
-        showErrorMessage(state, error.message, {
+        showErrorMessage(body, error.message, {
           className: 'object-warehouse-empty',
-          retryLabel: error.status === 403 ? undefined : 'Повторить загрузку',
-          retryData: 'objectWarehouseRetry',
+          retryLabel: (!error.status || error.status >= 500) && 'Повторить загрузку',
+          onRetry: load,
         });
       }
     }
-    state.addEventListener('click',event => {
-      if (!event.target.closest('[data-object-warehouse-retry]') || popup.closing) return;
-      heading.focus({preventScroll:true});
-      void load();
-    });
     root.append(dialog);
     popup.open();
-    heading.focus({preventScroll:true});
-    if (withSummary) void load();
-    if (onSupply) onSupply(dialog.querySelector('[data-object-supply]'),createOnOpen);
+    if (endpoint) void load();
+    else {
+      heading.focus({ preventScroll: true });
+      onSupply(body, trigger === create);
+    }
   }
 }
 const statusTone = status => ({ pending:'warning', posted:'success', dismissed:'neutral' })[status] || 'neutral';
@@ -1286,4 +1325,4 @@ export function warehouseContent(data, state, { manage, canManageEquipment, ente
   return section('Проверка расхода',table(headers,reviews,empty,'Проверка расхода',help),filter);
 }
 
-export { stockCards, stockDetails, equipmentCards, warehousePage, mountWarehouse, consumableFields, submittedConsumables, openOperation, warehousePopup, warehousePopupHeader, warehouseEquipmentHistory, journalResults, objectWarehouseSummary, bindObjectWarehouse };
+export { stockCards, stockDetails, equipmentCards, warehousePage, mountWarehouse, consumableFields, submittedConsumables, openOperation, warehousePopup, warehousePopupHeader, warehouseEquipmentHistory, journalResults, objectWarehouseSummary, objectParticipants, bindObjectWarehouse };

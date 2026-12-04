@@ -30,6 +30,8 @@ test('активация и одновременный отзыв не оста�
   let activation; let update; let gateHeld = false;
   try {
     const login = await request('/api/auth/login', { login: 'activation.owner', password });
+    assert.ok(login.data.user.permissions.includes('download_object_documents'));
+    assert.ok(!login.data.user.permissions.includes('submit_object_documents'));
     const owner = await app.db.prepare("SELECT id FROM users WHERE login='activation.owner'").get();
     const employee = await request('/api/manager/employees', { full_name: 'Учебный сотрудник активации', position: 'Учебная запись', email: 'activation@example.test', phone: '+79000000000', birth_date: '1990-01-01', clothing_size: '50', shoe_size: '42', privacy_confirmed_at: 'test' }, login.data.token);
     assert.equal(employee.status, 201);

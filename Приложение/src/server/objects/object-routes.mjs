@@ -1,12 +1,17 @@
 import { NOT_HANDLED } from '../http/handler.mjs';
 import { json, readJson, sendDocumentFile } from '../http/messages.mjs';
 import { canWorkAsEmployee } from '../access/request-access.mjs';
-import { canSubmitObjectDocuments } from '../../../public/manager/shared/access-policy.js';
+import { canDownloadObjectDocuments, canSubmitObjectDocuments } from '../../../public/manager/shared/access-policy.js';
 import { id } from '../logistics/warehouse.mjs';
-import { canEditDocumentRequirements, canReadDocumentRequirements } from './objects.mjs';
-import { employeeDocumentTasks, listDocumentAssignees } from './object-documents.mjs';
+import { canEditDocumentRequirements } from './objects.mjs';
+import { employeeDocumentTasks, listDocumentAssignees, listSubmittedDocuments, readSubmittedDocumentFile } from './object-documents.mjs';
 
 export function createObjectRoutes({ requireEmployee, requirePermission, withCurrentAccess }, objectService, localArrivalPaused) {
+  async function withDownloadAccess(req, run) {
+    const actor = await requirePermission('view_objects')(req);
+    return withCurrentAccess(req, actor, user => canDownloadObjectDocuments(user.permissions), run);
+  }
+
   return async function (req, res, url) {
     if (req.method === 'GET' && url.pathname === '/api/employee/document-tasks') {
       const employee = await requireEmployee(req);
@@ -42,14 +47,13 @@ export function createObjectRoutes({ requireEmployee, requirePermission, withCur
 
     const documentFile = /^\/api\/object-document-files\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.exec(url.pathname);
     if (req.method === 'GET' && documentFile) {
-      const actor = await requirePermission('view_objects', canWorkAsEmployee)(req);
-      const file = await withCurrentAccess(
-        req,
-        actor,
-        (user) => canReadDocumentRequirements(user) || canWorkAsEmployee(user),
-        (tx, user) => objectService.readEmployeeDocumentFile(tx, user, documentFile[1])
-      );
+      const file = await withDownloadAccess(req, tx => readSubmittedDocumentFile(tx, documentFile[1]));
       return sendDocumentFile(res, file);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/manager/submitted-documents') {
+      const rows = await withDownloadAccess(req, tx => listSubmittedDocuments(tx, id(url.searchParams.get('object_id'), 'Объект')));
+      return json(res, 200, rows);
     }
 
     if (req.method === 'GET' && url.pathname === '/api/employee/objects') {

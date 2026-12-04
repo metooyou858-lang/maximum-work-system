@@ -39,7 +39,7 @@ test('личная карточка объекта показывает файл
     {...row,status:'done',signed_file:{id:'signed-id',name:'Акт <1>.pdf'}},
     {...row,id:'bb',status:'pending',signed_file:null},
     {...row,id:'cc',status:'done',signed_file:null},
-  ],false,true);
+  ],false,true,{permissions:['view_objects','download_object_documents']});
   assert.match(html,/data-signed-file="signed-id"/);
   assert.match(html,/Акт &lt;1&gt;\.pdf/);
   assert.match(html,/Сдан/);
@@ -48,6 +48,39 @@ test('личная карточка объекта показывает файл
   assert.doesNotMatch(html,/type="file"|href="#employee\/objects\/19"/);
   const legacy = documentTasksContent([{...row,status:'done',can_submit:true,signed_file:null}],false,true);
   assert.match(legacy,/Сдан[^]*Файл не прикреплён[^]*type="file"/);
+});
+
+test('исполнитель без скачивания видит имя сданного файла даже при ответе сервера без идентификатора', () => {
+  const task = {object_id:'19',id:'act',title:'Акт',status:'done',can_submit:false};
+  for (const file of [{name:'Сданная схема.pdf'},{name:'Сданная схема.pdf',id:'file'}]) {
+    const html = documentTasksContent([{...task,signed_file:file}],false,true,{permissions:['employee_cabinet','submit_object_documents']});
+    assert.match(html,/Сданная схема\.pdf/);
+    assert.doesNotMatch(html,/data-signed-file|Файл не прикреплён|data-document-submission/);
+  }
+});
+
+test('после сдачи из очереди подтверждение предлагает скачать файл только при праве скачивания', async t => {
+  const original = globalThis.FileReader;
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:application/pdf;base64,JVBERg=='; this.onload(); } };
+  t.after(()=>{ if (original) globalThis.FileReader = original; else delete globalThis.FileReader; });
+  for (const download of [true,false]) {
+    const task = {object_id:71,id:'doc',title:'Исполнительная схема',status:'pending',can_submit:true};
+    const file = new File(['%PDF'],'Схема <1>.pdf',{type:'application/pdf'});
+    const controls = {'input':{files:[file]},'button':{},'[role="status"]':{},'[role="alert"]':{}};
+    const row = {remove() {}};
+    const form = {dataset:{documentSubmission:'71',requirementId:'doc'},closest:()=>row,querySelector:key=>controls[key]};
+    const content = {querySelectorAll:key=>key==='[data-document-submission]' ? [form] : [],querySelector:()=>null};
+    const message = {innerHTML:'',querySelectorAll:()=>[]};
+    const panel = {isConnected:true,dataset:{documentTasks:''},ownerDocument:{activeElement:1,body:2},
+      querySelector:key=>key==='[data-document-tasks-content]' ? content : message};
+    const permissions = ['view_objects','employee_cabinet','submit_object_documents',...(download ? ['download_object_documents'] : [])];
+    await mountDocumentTasks(panel,{permissions,api:async (url,body,method)=> method==='GET' ? [task] : {signed_file:{id:'file',name:file.name}}});
+    await controls.button.onclick();
+    assert.match(message.innerHTML,/Исполнительная схема/);
+    if (download) assert.match(message.innerHTML,/data-signed-file="file"/);
+    else assert.doesNotMatch(message.innerHTML,/data-signed-file/);
+    assert.match(content.innerHTML,/Поручений по документам нет/);
+  }
 });
 
 test('сотрудник без смены открывает объект по документам без доступа к полевым действиям', () => {
@@ -73,7 +106,7 @@ test('личная панель допущенного исполнителя п
   const content = {innerHTML:'',querySelectorAll:()=>[]};
   const panel = {hidden:true,isConnected:true,dataset:{documentTasks:'72'},
     querySelector:selector=>selector === '[data-document-tasks-content]' ? content : null};
-  const render = rows => mountDocumentTasks(panel, {api:async ()=>rows});
+  const render = rows => mountDocumentTasks(panel, {api:async ()=>rows,permissions:['view_objects','employee_cabinet','submit_object_documents','download_object_documents']});
   await render([]);
   assert.equal(panel.hidden, true);
   await render([row]);

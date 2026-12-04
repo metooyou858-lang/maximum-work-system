@@ -125,7 +125,9 @@ export function createWorkDay(load) {
 
   function mountWorkDay() {
     const personalDocuments = root.querySelector('[data-document-tasks]');
-    if (personalDocuments) void mountDocumentTasks(personalDocuments, { api, apiRoot, getToken: () => auth.token });
+    if (personalDocuments) void mountDocumentTasks(personalDocuments, {
+      api, apiRoot, getToken: () => auth.token, permissions: auth.user.permissions,
+    });
     document
       .querySelectorAll('[data-cancel-assignment]')
       .forEach((button) => button.addEventListener('click', cancelAssignment));

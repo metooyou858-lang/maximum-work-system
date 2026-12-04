@@ -2,15 +2,40 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stockCards, stockDetails, warehouseContent, warehousePage, consumableFields, submittedConsumables, journalResults, equipmentCards, objectWarehouseSummary } from '../../public/manager/warehouse/warehouse-view.js';
 
-test('склад объекта показывает фактический ноль, минимум, номера и состояния без раскрытия других мест', () => {
+test('без права на отчёты видна только разрешённая техника с номерами', () => {
   const equipment = [{name:'Установка <1>',equipment_type:'Буровая',inventory_number:'А-12',serial_number:'С-03'}];
-  const balances = [{name:'Диск Ø230',unit:'шт.',quantity:'0.000',minimum:'2.500',shortage:'replenishment'}];
-  const html = objectWarehouseSummary({equipment,balances});
+  const html = objectWarehouseSummary({equipment});
   assert.match(html,/Установка &lt;1&gt;[\s\S]+А-12[\s\S]+С-03/);
-  assert.match(html,/Диск Ø230[\s\S]+0 шт\.[\s\S]+Прежний минимум[\s\S]+2,5 шт\./);
-  assert.doesNotMatch(html,/data-operation|База/);
-  assert.match(objectWarehouseSummary({equipment:[],balances:[]}),/Оборудования пока нет[\s\S]+Расходников пока нет/);
-  assert.doesNotMatch(objectWarehouseSummary({equipment}),/Расходники/);
+  assert.match(html,/<h3>Чем работали<\/h3>/);
+  assert.doesNotMatch(html,/Израсходовано|data-operation|База/);
+  assert.match(objectWarehouseSummary({equipment:[],consumptions:[]}),/Проведённого расхода пока нет[\s\S]*Техника в отчётах пока не указана/);
+});
+
+test('выполненные работы группируют указанные машины с различимыми номерами', () => {
+  const html = objectWarehouseSummary({equipment:[{name:'Общий перечень'}],work_equipment:[
+    {work_name:'Бурение <1>',equipment:[{name:'Установка',inventory_number:'Б-1',serial_number:'С-1'},{name:'Установка',inventory_number:'Б-2'}]},
+    {work_name:'Резка',equipment:[{name:'Резчик',id:77}]},
+  ]});
+  assert.match(html,/<h4>Бурение &lt;1&gt;<\/h4>[\s\S]*?Установка[\s\S]*?Б-1[\s\S]*?С-1[\s\S]*?Установка[\s\S]*?Б-2[\s\S]*?<h4>Резка<\/h4>[\s\S]*?Резчик[\s\S]*?77/);
+  assert.doesNotMatch(html,/Израсходовано|Общий перечень|<1>/);
+});
+
+test('список сотрудников раскрывает только доступный комплект конкретного человека', async () => {
+  const { objectParticipants } = await import('../../public/manager/warehouse/warehouse-view.js');
+  assert.equal(typeof objectParticipants,'function');
+  const html = objectParticipants({date:'2026-12-04',employees:[
+    {employee_id:1,name:'Анна <А>',status:'arrived',items:[{id:11,name:'Смазка',quantity:'2.500',unit:'кг'}],equipment:[{id:12,name:'Дрель',inventory_number:'Д-2',serial_number:'СК-9',in_transit:true}]},
+    {employee_id:2,name:'Борис',status:'assigned',equipment:[]},
+    {employee_id:3,name:'Вера',status:'departed'},
+  ]});
+  assert.match(html,/04\.12\.2026/);
+  assert.match(html,/<details[^>]*>\s*<summary[^>]*>[\s\S]*?Анна &lt;А&gt;[\s\S]*?Прибыл[\s\S]*?<\/summary>[\s\S]*?Смазка[\s\S]*?2,5 кг[\s\S]*?Дрель[\s\S]*?Д-2[\s\S]*?СК-9[\s\S]*?В пути[\s\S]*?<\/details>/);
+  const boris = html.slice(html.indexOf('Борис'),html.indexOf('Вера'));
+  assert.match(boris,/Назначен[\s\S]*?Оборудование/);
+  assert.doesNotMatch(boris,/Расходники|Смазка/);
+  assert.match(html,/Вера[\s\S]*?Убыл/);
+  assert.doesNotMatch(html.slice(html.indexOf('Вера')),/Расходники|Оборудование/);
+  assert.match(objectParticipants({date:'2026-12-04',employees:[]}),/сотрудников нет/i);
 });
 
 test('техника сгруппирована по месту, ищется по обоим номерам и перемещается только по праву', () => {
@@ -324,12 +349,11 @@ test('форма отделяет сотрудника-получателя от
   assert.doesNotMatch(operationFields('return',custodyData,7,3),/name="object_id"|name="to_place_id"/);
 });
 
-test('сводка объекта показывает реальный расход и отдельно прежние остатки и технику', () => {
+test('расходы по объекту показывают проведённые количества без прежних остатков и техники', () => {
   const html = objectWarehouseSummary({equipment:[],legacy_equipment:[{name:'Старая машина'}],
     balances:[custodyData.balances[1]],consumptions:[{item_id:77,name:'Смазка',unit:'кг',quantity:'3.500'}]});
-  assert.match(html,/Расход по отчётам[\s\S]*?Смазка[\s\S]*?3,5 кг/);
-  assert.match(html,/Получатель не указан[\s\S]*?Диски/);
-  assert.match(html,/Старая машина/);
+  assert.match(html,/<h3>Израсходовано<\/h3>[\s\S]*?Смазка[\s\S]*?3,5 кг/);
+  assert.doesNotMatch(html,/Диски|Старая машина|Получатель не указан/);
 });
 
 test('оборудование показывает текущего держателя, дорогу и сверку, учитывает незавершённую передачу', () => {

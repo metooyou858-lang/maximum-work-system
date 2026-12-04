@@ -10,9 +10,9 @@ import { supplyRecipientMigration } from './supply-recipient-migration.mjs';
 import { equipmentCustodyMigration } from './equipment-custody-migration.mjs';
 import { contactLevelMigration } from './contact-level-migration.mjs';
 
-const permissionListSql = permissionKeys.filter(key => !['manage_supply_requests', 'submit_object_documents'].includes(key)).map(key => `'${key}'`).join(',');
+const permissionListSql = permissionKeys.filter(key => !['manage_supply_requests', 'submit_object_documents', 'download_object_documents', 'view_object_contact_notes', 'edit_object_contact_notes'].includes(key)).map(key => `'${key}'`).join(',');
 const objectPermissionListSql = [...new Set([
-  ...objectFieldGroups.flatMap(group => [group.read, group.write]),
+  ...objectFieldGroups.filter(group => group.key !== 'contact_notes').flatMap(group => [group.read, group.write]),
   'create_objects', 'release_objects', 'view_work_reports', 'view_object_history',
 ])].map(key => `'${key}'`).join(',');
 
@@ -809,6 +809,40 @@ export const migrations = [
       ALTER TABLE user_permissions DROP CONSTRAINT user_permissions_permission_check;
       ALTER TABLE user_permissions ADD CONSTRAINT user_permissions_permission_check
         CHECK(permission IN (${permissionListSql},'manage_supply_requests','submit_object_documents'));
+    `,
+  },
+  {
+    version: 40,
+    sql: `
+      ALTER TABLE user_permissions DROP CONSTRAINT user_permissions_permission_check;
+      ALTER TABLE user_permissions ADD CONSTRAINT user_permissions_permission_check
+        CHECK(permission IN (${permissionListSql},'manage_supply_requests','submit_object_documents','download_object_documents'));
+
+      INSERT INTO user_permissions(user_id,permission)
+        SELECT objects.user_id,'download_object_documents'
+        FROM user_permissions objects
+        JOIN user_permissions contracts ON contracts.user_id=objects.user_id AND contracts.permission='view_object_contract'
+        WHERE objects.permission='view_objects'
+        ON CONFLICT DO NOTHING;
+
+      UPDATE work_employee_access a
+        SET permissions=array_append(a.permissions,'download_object_documents')
+        WHERE NOT a.permissions @> ARRAY['download_object_documents']::TEXT[]
+          AND (
+            EXISTS (SELECT 1 FROM user_permissions p WHERE p.user_id=a.user_id AND p.permission='download_object_documents')
+            OR (a.user_id IS NULL AND a.state='pending_activation'
+              AND a.permissions @> ARRAY['view_objects','view_object_contract']::TEXT[])
+          );
+    `,
+  },
+  {
+    version: 41,
+    sql: `
+      ALTER TABLE user_permissions DROP CONSTRAINT user_permissions_permission_check;
+      ALTER TABLE user_permissions ADD CONSTRAINT user_permissions_permission_check
+        CHECK(permission IN (${permissionListSql},'manage_supply_requests','submit_object_documents','download_object_documents','view_object_contact_notes','edit_object_contact_notes'));
+      ALTER TABLE work_objects ADD COLUMN contact_internal_notes JSONB NOT NULL DEFAULT '{}'::jsonb
+        CHECK(jsonb_typeof(contact_internal_notes)='object');
     `,
   },
 ];

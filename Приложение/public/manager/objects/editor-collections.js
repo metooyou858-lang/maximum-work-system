@@ -1,5 +1,5 @@
 import { editorState } from './editor-state.js';
-import { objectContactEditorRow } from './object-editor.js';
+import { contactInternalNote, objectContactEditorRow } from './object-editor.js';
 import { escapeHtml } from '../shared/html.js';
 import { bindContactPhoneInput } from '../shared/phone.js';
 import { manager } from '../management/manager-state.js';
@@ -20,6 +20,7 @@ export function bindObjectCollections(form, contactLevels, changeDocumentAction)
           id,
           escapeHtml,
           contactLevels,
+          contactInternalNote(id, manager.editing, auth.user.permissions, escapeHtml, true),
         ),
       );
       const row = list.lastElementChild;

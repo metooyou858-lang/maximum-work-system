@@ -1,4 +1,4 @@
-import { canSubmitObjectDocuments } from '../../../public/manager/shared/access-policy.js';
+import { canDownloadObjectDocuments, canSubmitObjectDocuments } from '../../../public/manager/shared/access-policy.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const completionFields = ['done_at', 'done_by', 'done_by_name', 'done_due_date'];
@@ -72,24 +72,40 @@ export function documentChanges(previous, next) {
   return changes;
 }
 
-export async function documentCabinetAccess(tx, actor) {
-  if (!actor.employee_id || !actor.permissions.includes('employee_cabinet')) return { active: false, canSubmit: false };
-  const active = Boolean(await tx.prepare("SELECT 1 FROM work_employee_access WHERE user_id=? AND employee_id=? AND state='active' FOR SHARE")
+export async function canSubmitAssignedDocuments(tx, actor) {
+  if (!actor.employee_id || !canSubmitObjectDocuments(actor.permissions)) return false;
+  return Boolean(await tx.prepare("SELECT 1 FROM work_employee_access WHERE user_id=? AND employee_id=? AND state='active' FOR SHARE")
     .get(actor.id, actor.employee_id));
-  return { active, canSubmit: active && canSubmitObjectDocuments(actor.permissions) };
+}
+
+const signedFileMetadata = "jsonb_build_object('id',f.id,'name',f.name,'mime',f.mime,'size',f.size)";
+const submittedFiles = `FROM object_document_files f JOIN work_objects o ON o.id=f.object_id
+  JOIN LATERAL jsonb_array_elements(o.document_requirements) AS d ON d->>'id'=f.requirement_id
+  WHERE d->>'applicability'='required' AND d->>'status'='done'`;
+
+export function listSubmittedDocuments(tx, objectId) {
+  return tx.prepare(`SELECT o.id AS object_id,o.name AS object_name,d->>'title' AS title,${signedFileMetadata} AS signed_file
+    ${submittedFiles} AND o.id=?
+    ORDER BY d->>'title',f.requirement_id`).all(objectId);
+}
+
+export async function readSubmittedDocumentFile(tx, fileId) {
+  const file = await tx.prepare(`SELECT f.name,f.mime,f.bytes ${submittedFiles} AND f.id=?`).get(fileId);
+  if (!file) fail(404, 'Файл документа не найден.');
+  return file;
 }
 
 export async function employeeDocumentTasks(tx, actor, objectId = null) {
-  const { active, canSubmit } = await documentCabinetAccess(tx, actor);
-  if (!active || (!canSubmit && objectId === null)) return [];
+  if (!await canSubmitAssignedDocuments(tx, actor)) return [];
   const scope = objectId === null ? "o.stage='work_completed' AND o.closed_at IS NULL AND d->>'status'='pending'" : 'o.id=?';
   return tx.prepare(`SELECT o.id AS object_id,o.name AS object_name,d->>'id' AS id,d->>'title' AS title,
       d->>'due_date' AS due_date,d->>'status' AS status,
-      (? AND o.stage='work_completed' AND o.closed_at IS NULL AND f.id IS NULL) AS can_submit,
-      CASE WHEN f.id IS NOT NULL THEN jsonb_build_object('id',f.id,'name',f.name,'mime',f.mime,'size',f.size) END AS signed_file
+      (o.stage='work_completed' AND o.closed_at IS NULL AND f.id IS NULL) AS can_submit,
+      CASE WHEN f.id IS NOT NULL AND d->>'status'='done' THEN
+        ${canDownloadObjectDocuments(actor.permissions) ? signedFileMetadata : "jsonb_build_object('name',f.name)"} END AS signed_file
     FROM work_objects o CROSS JOIN LATERAL jsonb_array_elements(o.document_requirements) AS d
     LEFT JOIN object_document_files f ON f.object_id=o.id AND f.requirement_id=d->>'id'
     WHERE d->>'applicability'='required' AND d->>'responsible_employee_id'=?::text
-      AND (? OR (d->>'status'='done' AND f.id IS NOT NULL)) AND ${scope}
-    ORDER BY due_date NULLS LAST,o.name,o.id,d->>'id'`).all(canSubmit, actor.employee_id, canSubmit, ...(objectId === null ? [] : [objectId]));
+      AND ${scope}
+    ORDER BY due_date NULLS LAST,o.name,o.id,d->>'id'`).all(actor.employee_id, ...(objectId === null ? [] : [objectId]));
 }

@@ -1,7 +1,7 @@
 import { revisionHistory, returnControl } from '../reports/report-revision.js';
 import { managerPlan } from '../employee/employee-work-plan.js';
 import { problemList } from '../employee/employee-visit-events.js';
-import { canSubmitObjectDocuments, canViewField } from '../shared/access-policy.js';
+import { canDownloadObjectDocuments, canSubmitObjectDocuments, canViewField } from '../shared/access-policy.js';
 import { maskContactPhone, normalizeContactPhone } from '../shared/phone.js';
 import { submittedConsumables } from '../warehouse/warehouse-view.js';
 import { measurementSummary, measurementFiles } from '../reports/report-measurements.js';
@@ -41,10 +41,23 @@ function contactHierarchyFields(contact, prefix, escapeHtml, levels) {
     <div class="control object-edit-wide"><label for="${prefix}-call-note">Когда звонить</label><textarea id="${prefix}-call-note" data-contact-field="call_note" rows="2" maxlength="400">${escapeHtml(contact.call_note ?? '')}</textarea></div>`;
 }
 
-export function objectContactEditorRow(contact, key, escapeHtml, contactLevels = []) {
+export function contactInternalNote(id, item, permissions, escapeHtml, editing) {
+  if (!id || !canViewField(permissions, 'contact_internal_notes')) return '';
+  const notes = item.contact_internal_notes || {};
+  const value = Object.hasOwn(notes, id) ? notes[id] : '';
+  if (!editing || !canEditObjectDraftField(permissions, 'contact_internal_notes', item)) {
+    return value ? `<p class="object-contact-note"><strong>Внутренняя пометка</strong> · ${escapeHtml(value)}</p>` : '';
+  }
+  const inputId = `contact-internal-note-${escapeHtml(id)}`;
+  const conflicts = item._conflicts?.contact_internal_notes || {};
+  const hasConflict = Object.hasOwn(conflicts, id);
+  return `<div class="control object-edit-wide"><label for="${inputId}">Внутренняя пометка</label><textarea id="${inputId}" data-contact-internal-note="${escapeHtml(id)}" rows="2" maxlength="2000"${hasConflict ? ` aria-describedby="${inputId}-conflict"` : ''}>${escapeHtml(value)}</textarea>${hasConflict ? `<p class="field-conflict" id="${inputId}-conflict">Сейчас сохранено: <span>${escapeHtml(conflicts[id] || 'Пометка пуста')}</span>. Проверьте свой вариант перед сохранением.</p>` : ''}</div>`;
+}
+
+export function objectContactEditorRow(contact, key, escapeHtml, contactLevels = [], internalNote = '') {
   const prefix = `object-contact-${rowKey(key)}`;
   const text = (field, label, max) => `<div class="control"><label for="${prefix}-${field}">${label}</label><input id="${prefix}-${field}" data-contact-field="${field}"${field === 'phone' ? ' type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 (999) 999-99-99" pattern="\\+7 \\([0-9]{3}\\) [0-9]{3}-[0-9]{2}-[0-9]{2}" title="Телефон полностью: +7 (999) 999-99-99"' : ` maxlength="${max}"`} value="${escapeHtml(field === 'phone' ? maskContactPhone(contact[field]) : contact[field] ?? '')}"></div>`;
-  return `<div class="object-contact-editor" data-object-contact-row data-contact-id="${escapeHtml(contact.id ?? '')}"><div class="object-contact-editor-heading"><p>Дополнительный контакт</p><button type="button" class="object-inline-icon" data-remove-object-contact data-contact-id="${escapeHtml(contact.id ?? '')}" aria-label="Удалить дополнительный контакт" data-tip="Удалить контакт">${controlIcon('close')}</button></div>${text('position', 'Должность', 200)}${text('name', 'ФИО', 200)}${text('phone', 'Телефон', 32)}${contactHierarchyFields(contact, prefix, escapeHtml, contactLevels)}<label class="object-checkbox" for="${prefix}-show"><input id="${prefix}-show" type="checkbox" data-contact-field="show_to_workers"${contact.show_to_workers ? ' checked' : ''}><span>Показывать назначенному рабочему</span></label></div>`;
+  return `<div class="object-contact-editor" data-object-contact-row data-contact-id="${escapeHtml(contact.id ?? '')}"><div class="object-contact-editor-heading"><p>Дополнительный контакт</p><button type="button" class="object-inline-icon" data-remove-object-contact data-contact-id="${escapeHtml(contact.id ?? '')}" aria-label="Удалить дополнительный контакт" data-tip="Удалить контакт">${controlIcon('close')}</button></div>${text('position', 'Должность', 200)}${text('name', 'ФИО', 200)}${text('phone', 'Телефон', 32)}${contactHierarchyFields(contact, prefix, escapeHtml, contactLevels)}<label class="object-checkbox" for="${prefix}-show"><input id="${prefix}-show" type="checkbox" data-contact-field="show_to_workers"${contact.show_to_workers ? ' checked' : ''}><span>Показывать назначенному рабочему</span></label>${internalNote}</div>`;
 }
 
 function documentAssigneeSelect(requirement, prefix, employees, escapeHtml) {
@@ -149,7 +162,7 @@ function contactPhone(phone, escapeHtml, card) {
   }
 }
 
-function contactRows(contacts, escapeHtml, card, labelledBy = '') {
+function contactRows(contacts, escapeHtml, card, renderNote, labelledBy = '') {
   const rows = contacts.map(contact => {
     const position = contact.position ? `<span>${escapeHtml(contact.position)}</span>` : '';
     const phone = contactPhone(contact.phone, escapeHtml, card);
@@ -158,6 +171,7 @@ function contactRows(contacts, escapeHtml, card, labelledBy = '') {
       <div class="object-contact-copy">
         <div class="object-contact-identity"><strong>${escapeHtml(contact.name || 'Контакт без имени')}</strong>${meta}</div>
         ${contact.call_note ? `<p class="object-contact-note">${escapeHtml(contact.call_note)}</p>` : ''}
+        ${renderNote(contact.id)}
       </div>
       ${card ? '' : phone}
     </li>`;
@@ -165,7 +179,7 @@ function contactRows(contacts, escapeHtml, card, labelledBy = '') {
   return `<ul class="object-contact-list"${labelledBy ? ` aria-labelledby="${labelledBy}"` : ''}>${rows.join('')}</ul>`;
 }
 
-function contactList(contacts, escapeHtml, { compact = false, empty = 'Дополнительных контактов нет.' } = {}) {
+function contactList(contacts, escapeHtml, { compact = false, empty = 'Дополнительных контактов нет.', renderNote } = {}) {
   if (!contacts.length) return `<p class="object-placeholder">${escapeHtml(empty)}</p>`;
   const groups = new Map();
   const legacyNames = contactLevelNames(contacts);
@@ -183,7 +197,7 @@ function contactList(contacts, escapeHtml, { compact = false, empty = 'Допо�
     return { title, members };
   });
   const renderGroup = (title, members, headingId = '') => {
-    const rows = contactRows(members, escapeHtml, compact);
+    const rows = contactRows(members, escapeHtml, compact, renderNote);
     return title ? `<section class="object-contact-group"><h4${headingId ? ` id="${headingId}"` : ''}>${escapeHtml(title)}</h4>${rows}</section>` : rows;
   };
   const previewSize = 2;
@@ -196,7 +210,7 @@ function contactList(contacts, escapeHtml, { compact = false, empty = 'Допо�
     const hidden = members.slice(slots);
     const headingId = title && visible.length && hidden.length ? 'object-contact-split-level' : '';
     if (visible.length) preview.push(renderGroup(title, visible, headingId));
-    if (hidden.length) remaining.push(visible.length ? contactRows(hidden, escapeHtml, compact, headingId) : renderGroup(title, hidden));
+    if (hidden.length) remaining.push(visible.length ? contactRows(hidden, escapeHtml, compact, renderNote, headingId) : renderGroup(title, hidden));
     slots -= visible.length;
   }
   const count = contacts.length - previewSize;
@@ -322,7 +336,7 @@ export function documentChangeLabel({title, before, after}) {
   return changes.join(' · ');
 }
 
-function documentRequirementList(requirements, escapeHtml, object, employeeId) {
+function documentRequirementList(requirements, escapeHtml, object, employeeId, canDownload = false) {
   if (requirements == null) return '<p class="object-placeholder">Комплект не определён.</p>';
   const selected = requirements.filter(row => row.applicability === 'required');
   const unknown = requirements.filter(row => row.applicability === 'unknown');
@@ -350,14 +364,14 @@ function documentRequirementList(requirements, escapeHtml, object, employeeId) {
   });
   const submitted = group('Сдано', done, row => {
     const { due, day, daysLate } = documentDates(row);
-    const file = object && row.signed_file;
+    const file = row.signed_file;
     return `<li class="handover-signed${file ? ' object-document-with-file' : ''}">
       <details class="handover-receipt"><summary><span><strong class="handover-name">${title(row)}</strong>
-      <span class="handover-file-name">${file ? escapeHtml(file.name) : 'Файл не прикреплён'}</span></span></summary>
+      <span class="handover-file-name">${file ? escapeHtml(file.name || 'Файл сохранён') : 'Файл не прикреплён'}</span></span></summary>
       <dl class="handover-facts"><div><dt>Сдал</dt><dd>${escapeHtml(row.done_by_name || 'Автор не указан')}${day ? `, ${date(day)}` : ''}</dd></div>
       <div><dt>Срок на момент сдачи</dt><dd>${due ? date(due) : 'Срок не указан'}${daysLate ? `<span class="handover-late">Просрочка ${daysLate} дн.</span>` : ''}</dd></div></dl>
       ${signedDocumentAssignee(row, escapeHtml)}${row.note ? `<p>${escapeHtml(row.note)}</p>` : ''}</details>
-      ${file ? signedFileControl(file, { compact: true }) : upload(row)}</li>`;
+      ${file && canDownload ? signedFileControl(file, { compact: true }) : upload(row)}</li>`;
   });
   const unresolved = unknown.length ? `<details class="handover-note"><summary>Не уточнено: ${unknown.length}</summary>
     <ul>${unknown.map(row => `<li>${title(row)}</li>`).join('')}</ul></details>` : '';
@@ -448,12 +462,18 @@ export function objectEditor(item, escapeHtml, { permissions = [], section = 'in
   let customerContacts = '';
   if (!creating && visible('customer_contacts')) {
     const mayEdit = editable('customer_contacts');
+    const renderNote = id => contactInternalNote(id, item, permissions, escapeHtml, true);
     const primaryExtra = mayEdit
       ? `<div class="control"><label for="primary-contact-position">Должность контакта</label><input id="primary-contact-position" name="primary_contact_position" data-contact-id="${escapeHtml(primaryContact.id || 'primary')}" maxlength="200" value="${escapeHtml(primaryContact.position ?? '')}"></div>
         ${contactHierarchyFields(primaryContact, 'primary-contact', escapeHtml, contactLevels)}
         <label class="object-checkbox" for="primary-contact-show"><input id="primary-contact-show" name="primary_contact_show" type="checkbox"${primaryContact.show_to_workers ? ' checked' : ''}><span>Показывать назначенному рабочему</span></label>`
       : [['Должность контакта', primaryContact.position], ['Уровень', contactLevelLabel(primaryContact)], ['Когда звонить', primaryContact.call_note]].filter(([, value]) => value).map(([label, value]) => `<div class="control object-readonly"><p class="object-field-label">${label}</p><p class="object-field-value">${escapeHtml(value)}</p></div>`).join('');
-    customerContacts = `${primaryExtra}<div class="object-extra-contacts object-edit-wide"><div class="object-form-section-heading"><p>Дополнительные контакты</p>${mayEdit ? `<button class="object-inline-icon" type="button" data-add-object-contact aria-label="Добавить контакт заказчика" data-tip="Добавить контакт">${controlIcon('plus')}</button>` : ''}</div><div id="object-extra-contacts">${mayEdit ? contacts.slice(1).map((contact, index) => objectContactEditorRow(contact, `saved-${index}`, escapeHtml, contactLevels)).join('') : contactList(contacts.slice(1), escapeHtml)}</div>${conflict('customer_contacts')}</div>`;
+    const primaryNote = renderNote(primaryContact.id || (mayEdit ? 'primary' : ''));
+    const extras = contacts.slice(1);
+    const extraRows = mayEdit
+      ? extras.map((contact, index) => objectContactEditorRow(contact, `saved-${index}`, escapeHtml, contactLevels, renderNote(contact.id))).join('')
+      : contactList(extras, escapeHtml, { renderNote });
+    customerContacts = `${primaryExtra}${primaryNote}<div class="object-extra-contacts object-edit-wide"><div class="object-form-section-heading"><p>Дополнительные контакты</p>${mayEdit ? `<button class="object-inline-icon" type="button" data-add-object-contact aria-label="Добавить контакт заказчика" data-tip="Добавить контакт">${controlIcon('plus')}</button>` : ''}</div><div id="object-extra-contacts">${extraRows}</div>${conflict('customer_contacts')}</div>`;
   }
   const legacy = !creating ? ['contact_details', 'contract_details', 'price_details'].filter(field => visible(field) && String(item[field] ?? '').trim()).map(field => readOnly(field)).join('') : '';
   let contract = '';
@@ -630,7 +650,8 @@ export function objectDetails(item, escapeHtml, { permissions = [], employeeId =
   const snapshot = item.production_snapshot && typeof item.production_snapshot === 'object' && !Array.isArray(item.production_snapshot) ? item.production_snapshot : null;
   const canViewReports = permissions.includes('view_objects') && permissions.includes('view_work_reports');
   const canViewObjectStock = permissions.includes('view_warehouse') || permissions.includes('manage_warehouse');
-  const canViewObjectEquipment = canViewObjectStock || permissions.includes('manage_equipment');
+  const canViewExpenses = permissions.includes('view_objects') && (canViewObjectStock || permissions.includes('manage_equipment') || canViewReports);
+  const canViewParticipants = permissions.includes('view_objects') && permissions.includes('manage_assignments');
   const canPlanSupply = permissions.includes('view_objects') && permissions.includes('manage_supply_requests');
   const headingName = visible('official_name') && text('official_name') ? text('official_name') : text('name');
   const title = objectTitleLetters(headingName, escapeHtml);
@@ -642,10 +663,11 @@ export function objectDetails(item, escapeHtml, { permissions = [], employeeId =
   const metrics = [
     metric('Отчёты', 'Отчёты сотрудников', 'Выполненные работы по объекту', 'document', 'tone-blue', canViewReports ? 'Открыть' : 'Нет доступа', canViewReports ? 'data-object-reports' : ''),
     metric('Отчёт руководителя', 'Физические объёмы', 'Итоговый документ для заказчика', 'brief', 'tone-mint'),
-    metric('Сотрудники', 'Состав и участие', 'Назначения, прибытия и история работы', 'people', 'tone-rose'),
-    metric('Оборудование', canViewObjectStock || canPlanSupply ? 'Техника и расходники' : 'Техника на объекте',
-      canPlanSupply ? 'План комплектации объекта' : canViewObjectStock ? 'Что числится на этом объекте' : 'Состав оборудования на объекте', 'equipment', 'tone-sand',
-      canViewObjectEquipment || canPlanSupply ? 'Открыть' : 'Нет доступа', canViewObjectEquipment || canPlanSupply ? 'data-object-warehouse' : ''),
+    metric('Сотрудники', 'Состав на сегодня', 'Назначения, прибытия и убытия', 'people', 'tone-rose',
+      canViewParticipants ? 'Открыть' : 'Нет доступа', canViewParticipants ? 'data-object-participants' : ''),
+    metric('Расходы по объекту', canViewObjectStock ? 'Расходники и техника' : 'Чем работали',
+      canViewObjectStock ? 'Списанные материалы и техника в работах' : 'Техника в выполненных работах', 'equipment', 'tone-sand',
+      canViewExpenses ? 'Открыть' : 'Нет доступа', canViewExpenses ? 'data-object-warehouse' : ''),
   ].join('');
   const fact = (field, label = fieldLabels[field]) => visible(field) ? `<div><dt>${label}</dt><dd${text(field) ? '' : ' class="object-placeholder"'}>${escapeHtml((field === 'contact_phone' ? maskContactPhone(text(field)) : text(field)) || 'Не указано')}</dd></div>` : '';
   const sectionAction = key => objectEditSectionFields[key].some(field => !['contact_details', 'contract_details', 'price_details'].includes(field) && canEditObjectDraftField(permissions, field, item))
@@ -659,7 +681,8 @@ export function objectDetails(item, escapeHtml, { permissions = [], employeeId =
     : (visible('contact_name') && text('contact_name')) || (visible('contact_phone') && text('contact_phone'))
       ? [{ name: visible('contact_name') ? text('contact_name') : '', phone: visible('contact_phone') ? text('contact_phone') : '' }] : [];
   const legacyFact = field => visible(field) && text(field) ? fact(field) : '';
-  const contactInfo = `${contactList(contacts, escapeHtml, { compact: true, empty: 'Контакты не указаны.' })}${legacyFact('contact_details') ? `<dl class="object-info-values object-legacy-values">${legacyFact('contact_details')}</dl>` : ''}`;
+  const renderNote = id => contactInternalNote(id, item, permissions, escapeHtml, false);
+  const contactInfo = `${contactList(contacts, escapeHtml, { compact: true, empty: 'Контакты не указаны.', renderNote })}${legacyFact('contact_details') ? `<dl class="object-info-values object-legacy-values">${legacyFact('contact_details')}</dl>` : ''}`;
   const contractInfo = `<p class="object-contract-summary">${visible('contract_number') ? `<span class="object-contract-number">${text('contract_number') ? `№ ${escapeHtml(text('contract_number'))}` : 'Номер не указан'}</span>` : ''}${visible('contract_concluded') ? `<span class="object-contract-state">${item.contract_concluded ? 'Заключение подтверждено' : 'Заключение не подтверждено'}</span>` : ''}</p>${visible('work_without_contract') ? `<p class="object-contract-state">${item.work_without_contract ? 'Работа без договора разрешена' : 'Работа без договора не разрешена'}</p>` : ''}${visible('contract_attachment') ? item.contract_attachment && typeof item.contract_attachment === 'object' ? contractFile(item.contract_attachment, escapeHtml, { compact: true }) : '<p class="object-placeholder">Файл договора не загружен.</p>' : ''}${legacyFact('contract_details') ? `<dl class="object-info-values object-legacy-values">${legacyFact('contract_details')}</dl>` : ''}`;
   const visiblePaymentFields = paymentFields.filter(visible);
   const paymentInfo = `${visiblePaymentFields.length ? visiblePaymentFields.some(field => text(field)) ? `<dl class="object-info-values object-payment-values">${visiblePaymentFields.map(field => fact(field)).join('')}</dl>` : '<p class="object-placeholder">Реквизиты не заполнены</p>' : ''}${legacyFact('price_details') ? `<dl class="object-info-values object-legacy-values">${legacyFact('price_details')}</dl>` : ''}`;
@@ -670,13 +693,17 @@ export function objectDetails(item, escapeHtml, { permissions = [], employeeId =
     paymentInfo ? infoGroup('payment', paymentInfo) : '',
     infoGroup('location', geo),
   ].join('');
+  const canDownload = canDownloadObjectDocuments(permissions);
+  const submittedFiles = canDownload ? `<section class="object-panel" aria-labelledby="object-submitted-title">
+    <div class="object-section-title">${icon('document')}<h2 id="object-submitted-title">Документы для сдачи объекта</h2></div>
+    <div data-object-submitted-files><p role="status">Загрузка файлов…</p></div></section>` : '';
   const documents = visible('document_requirements') ? `<section class="object-completion-documents object-panel" aria-labelledby="object-handover-title">
     <div class="object-handover-heading">
       <div class="object-section-title">${icon('document')}<h2 id="object-handover-title">Документы для сдачи объекта</h2></div>
       ${canEditObjectDraftField(permissions, 'document_requirements', item) ? `<button id="edit-handover-documents" type="button" aria-haspopup="dialog">${item.document_requirements == null ? 'Собрать комплект' : 'Изменить комплект'}</button>` : ''}
     </div>
-    ${documentRequirementList(item.document_requirements, escapeHtml, item, canSubmitObjectDocuments(permissions) ? employeeId : null)}
-  </section>` : employeeId ? documentTasksPanel(permissions, item.id) : '';
+    ${documentRequirementList(item.document_requirements, escapeHtml, item, canSubmitObjectDocuments(permissions) ? employeeId : null, canDownload)}
+  </section>` : (employeeId ? documentTasksPanel(permissions, item.id) : '') + submittedFiles;
   const stage = item.closed_at ? 'Объект закрыт' : objectStageLabel(item.stage);
   const fixation = released ? 'Передан на производство.' : production && item.release_origin === 'existing_assignment' ? 'Этап восстановлен по существующим назначениям.' : 'Объект на этапе производства.';
   let transferHistory = '';
@@ -723,7 +750,8 @@ export function objectDetails(item, escapeHtml, { permissions = [], employeeId =
     return `<li class="${complete ? 'is-complete' : current ? `is-current${finished ? ' is-finished' : ''}` : 'is-upcoming'}"${current ? ' aria-current="step"' : ''}><span class="object-phase-marker">${icon(complete || finished ? 'check' : current ? 'current' : 'flag')}</span><div><div class="object-phase-heading"><h3>${stageLabels[key]}</h3><span>${state}</span></div>${stageDetails[key] ?? explanations[key]}${current ? productionActions : ''}</div></li>`;
   }).join('');
   const createSupply = canPlanSupply && !item.closed_at ? '<button class="primary" type="button" data-create-object-supply aria-haspopup="dialog">Создать заявку на доставку</button>' : '';
-  return `<header class="object-card-header"><div class="object-title-row"><div class="object-title-identity"><button class="object-icon-control" id="back-list" type="button" aria-label="К списку объектов" data-tip="К списку объектов">${icon('back')}</button><div><p class="object-kicker">Объект № ${escapeHtml(item.id)}</p><div class="object-name-row"><h1 aria-label="${escapeHtml(headingName)}">${title}</h1><span class="object-stage-badge${production ? ' is-production' : ''}">${stage}</span></div></div></div>${createSupply}</div></header>
+  const supplyActions = canPlanSupply ? `<div class="object-supply-actions"><button type="button" data-list-object-supply aria-haspopup="dialog">Заявки на доставку</button>${createSupply}</div>` : '';
+return `<header class="object-card-header"><div class="object-title-row"><div class="object-title-identity"><button class="object-icon-control" id="back-list" type="button" aria-label="К списку объектов" data-tip="К списку объектов">${icon('back')}</button><div><p class="object-kicker">Объект № ${escapeHtml(item.id)}</p><div class="object-name-row"><h1 aria-label="${escapeHtml(headingName)}">${title}</h1><span class="object-stage-badge${production ? ' is-production' : ''}">${stage}</span></div></div></div>${supplyActions}</div></header>
     <div class="object-details">
       <section class="object-metrics" aria-label="Разделы объекта">${metrics}</section>
       ${managerPlan(item.work_plan)}${managerPlan(item.practice_work_plan,true)}

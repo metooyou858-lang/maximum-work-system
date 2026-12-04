@@ -295,18 +295,13 @@ function mountRequests(root, {api,canManage = false,canRequest = false,objectId,
   if (queue) root.classList.add('warehouse-panel');
   root.innerHTML = '<div data-supply-main></div>';
   const main = root.firstElementChild;
-  const summary = root.closest('dialog')?.querySelector('[data-object-warehouse-state]');
   let pane = main, popup, dialog, requests = [], selected, shipment, mode = 'list';
   let revision = 0, busy = false, fresh = false, feedback = '', retry;
   const request = () => requests.find(r => r.id === selected);
   const focus = (selector = '[tabindex="-1"]') => pane.querySelector(selector)?.focus({preventScroll:true});
   const info = () => feedback ? `<p class="supply-feedback" role="status">${escape(feedback)}</p>` : '';
-  function setMode(next) {
-    mode = next;
-    if (summary) summary.hidden = next !== 'list';
-  }
   function showList(restore = false) {
-    setMode('list');
+    mode = 'list';
     pane.innerHTML = info() + listMarkup();
     if (restore) {
       const previous = selected && pane.querySelector('[data-request="' + CSS.escape(selected) + '"]');
@@ -323,7 +318,7 @@ function mountRequests(root, {api,canManage = false,canRequest = false,objectId,
   function showDetail(resumeAction,shipmentId) {
     const row = request();
     if (!row) { showList(true); return; }
-    setMode('detail');
+    mode = 'detail';
     pane.innerHTML = info() + (queue ? '' : control('list','К плану комплектации'))
       + `<h3 class="supply-title" tabindex="-1">Заявка № ${escape(row.id)}</h3>`
       + requestDetails(row,{canManage,canRequest});
@@ -354,7 +349,7 @@ function mountRequests(root, {api,canManage = false,canRequest = false,objectId,
       dialog = null;
       pane = main;
     },{replacing:true});
-    setMode('list');
+    mode = 'list';
     if (status === 403 && allowRead && queue) return load({readOnly:true});
     onReviewCount?.();
     const message = status === 401 ? 'Сеанс завершён. Войдите снова, чтобы открыть заявки.' : 'Доступ к заявкам закрыт.';
@@ -418,14 +413,14 @@ function mountRequests(root, {api,canManage = false,canRequest = false,objectId,
       pane = main;
       if (pendingCommand()) { showUnresolved(); return; }
       if (fresh) showList(true);
-      else { setMode('list'); void load({restore:true}); }
+      else { mode = 'list'; void load({restore:true}); }
     })});
     root.append(dialog);
     popup.open();
   }
   async function showForm(action,rejected,catalog,direct = false) {
     const attempt = ++revision;
-    setMode('form');
+    mode = 'form';
     const row = request();
     if (!catalog && (action === 'create' || action === 'dispatch')) {
       pane.innerHTML = '<p role="status">Загружаем каталог…</p>';
@@ -502,7 +497,7 @@ function mountRequests(root, {api,canManage = false,canRequest = false,objectId,
     }
     selected = command.action === 'create' ? result.request.id : command.selected;
     feedback = saved[command.action];
-    if (!queue || dialog) setMode('detail');
+    if (!queue || dialog) mode = 'detail';
     await load({afterWrite:true,restore:true});
   }
   function submit(action,input,form) {

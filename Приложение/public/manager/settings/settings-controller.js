@@ -37,6 +37,13 @@ function updatePermissionDependencies(event) {
   for (const group of objectFieldGroups) {
     if (input.value === group.write && input.checked) set(group.read, true);
     if (input.value === group.read && !input.checked) set(group.write, false);
+    if (group.requiresRead) {
+      if (input.checked && (input.value === group.read || input.value === group.write)) set(group.requiresRead, true);
+      if (!input.checked && input.value === group.requiresRead) {
+        set(group.read, false);
+        set(group.write, false);
+      }
+    }
   }
   if (input.value === 'view_objects' && !input.checked)
     for (const item of form.querySelectorAll('input[name="permission"]'))

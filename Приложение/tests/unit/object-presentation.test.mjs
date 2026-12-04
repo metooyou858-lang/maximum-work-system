@@ -112,8 +112,20 @@ test('назначение в комплекте и сдача подписан�
   assert.match(card(signed,20), /Подписанный акт\.pdf/);
   const reader = {permissions:['employee_cabinet','view_objects','view_object_contract'],employeeId:19};
   assert.doesNotMatch(objectDetails(item,escape,reader), /data-document-submission=/);
-  assert.match(objectDetails(signed,escape,reader), /data-signed-file="8cc0bdb4-13b6-4ead-b961-6efa9cf7edc2"/);
+  const receipt = objectDetails(signed,escape,reader);
+  assert.match(receipt, /Подписанный акт\.pdf/);
+  assert.doesNotMatch(receipt, /data-signed-file=|Файл не прикреплён/);
+  const downloadOnly = { permissions: ['view_objects','view_object_contract','download_object_documents'] };
+  assert.match(objectDetails({...signed,closed_at:'2026-12-01'},escape,downloadOnly), /data-signed-file="8cc0bdb4-13b6-4ead-b961-6efa9cf7edc2"/);
   assert.doesNotMatch(objectEditor(signed,escape,{permissions:permissionKeys,section:'handover'}), /data-remove-document-requirement|data-document-field="responsible_employee_id"/);
+});
+
+test('карточка без договорных данных открывает только сданные файлы при самостоятельном праве скачивания', () => {
+  const object = {id:91,name:'Школа',contract_number:'Скрытый договор',document_requirements:[{title:'Скрытое поручение',applicability:'required',status:'pending'}]};
+  const html = objectDetails(object,escape,{permissions:['view_objects','download_object_documents']});
+  assert.match(html,/Документы для сдачи объекта/);
+  assert.doesNotMatch(html,/Скрытый договор|Скрытое поручение|data-document-submission|data-document-tasks=/);
+  assert.doesNotMatch(objectDetails(object,escape,{permissions:['view_objects']}),/Документы для сдачи объекта/);
 });
 
 test('история отличает тёзок и сохраняет исходный срок после переноса и сдачи', () => {
@@ -321,12 +333,12 @@ test('модальная форма сохраняет права полей и 
 test('четыре входа сохраняются, отчёты не ссылаются на нижнюю ленту', () => {
   const html = objectDetails({id:1,name:'Объект',stage:'preparation',version:6,work_history:[{report_id:12},{report_id:12},{report_id:15}],views:[{},{}]}, escape, {permissions:permissionKeys});
   assert.equal((html.match(/class="object-metric tone-/g)||[]).length,4);
-  for (const label of ['Отчёты','Отчёт руководителя','Сотрудники','Оборудование']) assert.ok(html.includes(label));
+  for (const label of ['Отчёты','Отчёт руководителя','Сотрудники','Расходы по объекту']) assert.ok(html.includes(label));
   for (const retired of ['Отчётов с позициями','Позиций работ','Открыли объект','Версия карточки','object-context']) assert.equal(html.includes(retired),false,retired);
   assert.doesNotMatch(html,/open-object-reports|aria-controls="object-reports"|object-metric-arrow/);
-  assert.equal((html.match(/Пока недоступно/g)||[]).length,2);
+  assert.equal((html.match(/Пока недоступно/g)||[]).length,1);
   assert.match(html, /<button[^>]+data-object-reports[^>]+aria-haspopup="dialog"[^>]*>[\s\S]+?Отчёты сотрудников/);
-  assert.match(html,/<button[^>]+data-object-warehouse[^>]+aria-haspopup="dialog"[^>]*>[\s\S]+?Техника и расходники/);
+  assert.match(html,/<button[^>]+data-object-warehouse[^>]+aria-haspopup="dialog"[^>]*>[\s\S]+?Расходы по объекту/);
   assert.equal((html.match(/aria-current="step"/g)||[]).length,1);
 });
 
@@ -373,19 +385,27 @@ test('каждое открытие перечитывает отчёты объ
   assert.equal(responses.length, 0);
 });
 
-test('плитка оборудования учитывает отдельные складские права', () => {
+test('каждый раздел объекта открывается только со своим правом и просмотром объекта', () => {
   const item = {id:1,name:'Объект',stage:'request'};
-  const render = permission => objectDetails(item,escape,{permissions:['view_objects',permission]});
-  assert.match(render('manage_equipment'),/data-object-warehouse[\s\S]+?Техника на объекте/);
-  assert.match(render('manage_warehouse'),/data-object-warehouse[\s\S]+?Техника и расходники/);
-  assert.doesNotMatch(render('edit_objects'),/data-object-warehouse/);
-  assert.match(render('edit_objects'),/Техника на объекте[\s\S]+?Нет доступа/);
+  const render = (...permissions) => objectDetails(item,escape,{permissions});
+  for (const right of ['manage_equipment','view_warehouse','manage_warehouse','view_work_reports']) {
+    assert.match(render('view_objects',right),/<button[^>]*data-object-warehouse/);
+    assert.doesNotMatch(render(right),/data-object-warehouse/);
+    assert.doesNotMatch(render('view_objects',right),/data-object-participants/);
+  }
+  assert.match(render('view_objects','manage_assignments'),/<button[^>]*data-object-participants[^>]*aria-haspopup="dialog"/);
+  assert.doesNotMatch(render('manage_assignments'),/data-object-participants/);
+  assert.doesNotMatch(render('view_objects','manage_supply_requests'),/data-object-warehouse|data-object-participants/);
 });
 
 test('организатор видит создание заявки в шапке открытого объекта', () => {
   const render = (permissions,closed_at = null) => objectDetails({id:1,name:'Объект',stage:'production',closed_at},escape,{permissions});
   const rights = ['view_objects','manage_supply_requests'];
   assert.match(render(rights),/data-create-object-supply[^>]*>Создать заявку на доставку<\/button>[\s\S]*?<\/header>/);
+  for (const closed of [null,'2026-11-23']) {
+    assert.match(render(rights,closed),/<button[^>]*data-list-object-supply[^>]*>Заявки на доставку<\/button>/);
+    assert.doesNotMatch(render(['view_objects'],closed),/data-list-object-supply/);
+  }
   for (const html of [render(['manage_supply_requests']),render(['view_objects','manage_warehouse']),render(rights,'2026-11-23')]) {
     assert.doesNotMatch(html,/data-create-object-supply/);
   }

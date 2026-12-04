@@ -70,7 +70,7 @@ test('переход с версии 32 связывает однозначны�
     [{ id: 'same-rank', level_id: reception }, { id: 'same-name', level_id: reception }, ...second.slice(2)],
     null, [],
   ];
-  assert.deepEqual(await objects(), before.map((row, index) => ({ ...row, customer_contacts: expected[index] })));
+  assert.deepEqual(await objects(), before.map((row, index) => ({ ...row, customer_contacts: expected[index], contact_internal_notes: {} })));
   await migrateDatabase(db);
   assert.deepEqual(await settings(db), [catalog]);
 }));

@@ -21,7 +21,7 @@ test('автор исправляет возвращённую строку 20 �
   const payload={command_id:randomUUID(),version:0,reason:'Проверьте количество по схеме'};
   assert.equal((await request(ret,payload,two.token)).status,403);
   assert.equal((await request(ret,payload,owner)).status,200);
-  const change={command_id:randomUUID(),version:1,item_id:line,item:{...item,quantity:2}};
+  const change={command_id:randomUUID(),version:1,item_id:line,item:{...item,quantity:2,equipment_serial:'ИСПР-2'}};
   assert.equal((await request(fix,change,two.token)).status,404);
   assert.equal((await request(fix,{...change,item:{...item,quantity:0}},one.token)).status,400);
   assert.equal((await request(fix,change,one.token)).status,200);
@@ -34,4 +34,9 @@ test('автор исправляет возвращённую строку 20 �
   assert.equal(record.revision.history.at(-1).after_item.quantity,2);
   const card=(await request('/api/manager/objects/'+site.id,undefined,owner)).data;
   assert.equal(card.work_history[0].quantity,2);
+  const summary=(await request('/api/manager/objects/'+site.id+'/warehouse',undefined,owner)).data;
+  assert.deepEqual(summary.work_equipment,[{
+    work_name:record.report_items[0].work_name,
+    equipment:[{id:null,name:'Машина по отчёту',inventory_number:null,serial_number:'ИСПР-2'}],
+  }]);
 }));

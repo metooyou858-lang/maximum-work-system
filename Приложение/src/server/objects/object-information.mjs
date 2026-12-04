@@ -48,6 +48,23 @@ export function displayedContacts(row, levels = []) {
   return row.contact_name || row.contact_phone ? [{ id: 'primary', position: '', name: row.contact_name || '', phone: row.contact_phone || '', show_to_workers: false }] : [];
 }
 
+export function contactInternalNotes(input, previous, contacts) {
+  const submitted = Object.hasOwn(input, 'contact_internal_notes');
+  const notes = submitted ? input.contact_internal_notes : previous.contact_internal_notes ?? {};
+  if (!notes || typeof notes !== 'object' || Array.isArray(notes)) invalid('Проверьте внутренние пометки к контактам.');
+  const ids = new Set(contacts.map(contact => contact.id));
+  const entries = [];
+  for (const [id, value] of Object.entries(notes)) {
+    if (!ids.has(id)) {
+      if (submitted) invalid('Контакт для внутренней пометки отсутствует в карточке.');
+      continue;
+    }
+    const note = text(value, 'Внутренняя пометка', 2000);
+    if (note) entries.push([id, note]);
+  }
+  return Object.fromEntries(entries);
+}
+
 export const documentTypes = { act: 'Акт физических объёмов', ks: 'КС', executive: 'Исполнительная документация', other: 'Другой документ' };
 export function displayedRequirements(row) {
   return row.document_requirements ?? null;

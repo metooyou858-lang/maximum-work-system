@@ -215,6 +215,10 @@ test('посещение фактического объекта связыва�
   assert.deepEqual(summary.consumptions,[{item_id:item,name:'Диск',unit:'шт',quantity:'3.000'}]);
   assert.deepEqual(summary.equipment.map(unit => unit.serial_number).sort(),['TEST-1','ВНЕ-РЕЕСТРА']);
   assert.equal(summary.equipment.find(unit => unit.id === equipment.data.id).inventory_number,'V-1');
+  assert.deepEqual(summary.work_equipment.map(group => [group.work_name,group.equipment.map(unit => unit.serial_number).sort()]),[
+    [catalog.works.find(work => work.id === items[0].catalog_item_id).name,['TEST-1','ВНЕ-РЕЕСТРА']],
+  ]);
+  assert.deepEqual((await request(planned.path + '/warehouse',undefined,owner)).data.work_equipment,[]);
   assert.deepEqual((await request(planned.path + '/warehouse',undefined,owner)).data.equipment,[]);
   const state = await warehouse();
   assert.deepEqual(state.movements.filter(m => m.type === 'report_consumption').map(m => [m.work_date, m.from_place_id, m.quantity]), [[date, holder, '3.000']]);
